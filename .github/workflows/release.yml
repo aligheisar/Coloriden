@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   release:
-    name: Build & Publish Release
+    name: Build & Publish Release APKs
     runs-on: ubuntu-latest
 
     steps:
@@ -74,7 +74,7 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Prepare debug keystore for tests
+      - name: Prepare debug keystore
         run: |
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
@@ -93,7 +93,6 @@ jobs:
           fi
 
       - name: Configure release signing keystore
-        id: signing
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
@@ -105,7 +104,6 @@ jobs:
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$RELEASE_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "used_ci_fallback=false" >> "$GITHUB_OUTPUT"
           else
             CI_PASS="ci-release-signing-pass"
             keytool -genkeypair -v \
@@ -121,41 +119,43 @@ jobs:
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$CI_PASS" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$CI_PASS" >> "$GITHUB_ENV"
-            echo "used_ci_fallback=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Build release APK & AAB
+      - name: Build Debug & Release APKs
         run: |
-          ./gradlew :app:assembleRelease :app:bundleRelease \
+          ./gradlew :app:assembleDebug :app:assembleRelease \
             -PversionName="${{ steps.version.outputs.version_name }}" \
             -PversionCode="${{ steps.version.outputs.version_code }}" \
             --no-daemon --stacktrace
 
-      - name: Prepare release assets
+      - name: Collect APKs for Release Assets
         run: |
           mkdir -p release-assets
           cp app/build/outputs/apk/release/app-release.apk \
-            "release-assets/color-iden-v${{ steps.version.outputs.version_name }}.apk"
-          cp app/build/outputs/bundle/release/app-release.aab \
-            "release-assets/color-iden-v${{ steps.version.outputs.version_name }}.aab"
+            "release-assets/color-iden-v${{ steps.version.outputs.version_name }}-release.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk \
+            "release-assets/color-iden-v${{ steps.version.outputs.version_name }}-debug.apk"
+          ls -lh release-assets/*.apk
 
-      - name: Upload release workflow artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: color-iden-v${{ steps.version.outputs.version_name }}
-          path: release-assets/
+      - name: Create GitHub Release with APK files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG_NAME="${{ steps.version.outputs.tag_name }}"
+          PRERELEASE_FLAG=""
+          if [ "${{ steps.version.outputs.prerelease }}" = "true" ]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.version.outputs.tag_name }}
-          target_commitish: ${{ github.sha }}
-          name: "Color Iden ${{ steps.version.outputs.tag_name }}"
-          prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
-          generate_release_notes: true
-          files: |
-            release-assets/color-iden-v${{ steps.version.outputs.version_name }}.apk
-            release-assets/color-iden-v${{ steps.version.outputs.version_name }}.aab
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" release-assets/*.apk --clobber
+          else
+            gh release create "$TAG_NAME" release-assets/*.apk \
+              --target "${{ github.sha }}" \
+              --title "Color Iden ${TAG_NAME}" \
+              --generate-notes \
+              $PRERELEASE_FLAG
+          fi
