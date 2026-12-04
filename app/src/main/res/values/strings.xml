@@ -1,0 +1,68 @@
+<resources>
+    <string name="app_name">Color Iden</string>
+
+    <!-- Navigation -->
+    <string name="nav_capture">Capture</string>
+    <string name="nav_history">History</string>
+
+    <!-- Capture Screen -->
+    <string name="capture_title">Color Iden</string>
+    <string name="capture_subtitle_offline">On-device lens</string>
+    <string name="capture_hint">Center an object inside the frame</string>
+    <string name="capture_button_cd">Capture object and extract color palette</string>
+    <string name="flash_toggle_cd">Toggle camera flash</string>
+    <string name="gallery_pick_cd">Pick image from gallery</string>
+    <string name="gallery_pick_label">Photo</string>
+    <string name="reticle_small">Compact</string>
+    <string name="reticle_medium">Standard</string>
+    <string name="reticle_large">Wide</string>
+    <string name="live_palette_label">Live center palette</string>
+    <string name="analyzing_object">Identifying object &amp; colors…</string>
+
+    <!-- Camera Permission -->
+    <string name="permission_camera_title">Point, frame &amp; capture colors</string>
+    <string name="permission_camera_body">Color Iden uses your camera locally on your device to frame objects in the center rectangle and extract their color palette. Nothing is uploaded.</string>
+    <string name="permission_camera_cta">Enable Camera</string>
+    <string name="permission_or_pick_photo">Or pick a photo from device</string>
+
+    <!-- Result Sheet & Detail -->
+    <string name="saved_to_history_badge">Saved on device</string>
+    <string name="confidence_label">%1$d%% match</string>
+    <string name="rename_object_cd">Rename identified object</string>
+    <string name="rename_dialog_title">Rename Object</string>
+    <string name="rename_dialog_hint">Object name</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_done">Done</string>
+    <string name="action_view_detail">Open Details</string>
+    <string name="action_delete">Delete</string>
+    <string name="delete_confirm_title">Delete this palette?</string>
+    <string name="delete_confirm_body">This will remove the saved object photo and color palette from your device.</string>
+    <string name="copied_color_toast">Copied %1$s</string>
+    <string name="palette_distribution">Color balance</string>
+    <string name="extracted_swatches">Extracted palette</string>
+    <string name="detected_tags">Detected traits</string>
+    <string name="color_format_hex">HEX</string>
+    <string name="color_format_rgb">RGB</string>
+    <string name="color_format_hsl">HSL</string>
+    <string name="back_cd">Navigate back</string>
+    <string name="delete_cd">Delete palette</string>
+
+    <!-- History Screen -->
+    <string name="history_title">Palette Archive</string>
+    <string name="history_count_single">1 capture</string>
+    <string name="history_count_plural">%1$d captures</string>
+    <string name="history_search_hint">Search objects or colors…</string>
+    <string name="clear_search_cd">Clear search</string>
+    <string name="filter_all">All</string>
+    <string name="filter_warm">Warm</string>
+    <string name="filter_cool">Cool</string>
+    <string name="filter_earthy">Earthy</string>
+    <string name="filter_neutral">Neutral</string>
+    <string name="empty_history_title">No palettes captured yet</string>
+    <string name="empty_history_body">Frame any object inside the center rectangle to identify it offline and save its color palette here.</string>
+    <string name="empty_history_cta">Open Camera</string>
+    <string name="empty_filter_title">No matching palettes</string>
+    <string name="empty_filter_body">Try clearing your search or choosing another color family filter.</string>
+    <string name="cropped_object_cd">Cropped image of %1$s</string>
+</resources>
