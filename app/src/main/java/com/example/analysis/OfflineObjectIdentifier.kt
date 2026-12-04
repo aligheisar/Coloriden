@@ -33,18 +33,25 @@ object OfflineObjectIdentifier {
 
     private val labeler by lazy {
         val options = ImageLabelerOptions.Builder()
-            .setConfidenceThreshold(0.45f)
+            .setConfidenceThreshold(0.35f)
             .build()
         ImageLabeling.getClient(options)
     }
 
-    suspend fun identify(croppedBitmap: Bitmap): IdentifiedObjectResult =
+    suspend fun identify(
+        croppedBitmap: Bitmap,
+        confidenceThreshold: Float = 0.45f,
+        fallbackLabel: String = "Captured Object"
+    ): IdentifiedObjectResult =
         suspendCancellableCoroutine { continuation ->
             val inputImage = InputImage.fromBitmap(croppedBitmap, 0)
             labeler.process(inputImage)
                 .addOnSuccessListener { labels ->
                     if (!continuation.isActive) return@addOnSuccessListener
-                    val sorted = labels.sortedByDescending { it.confidence }
+                    val sorted = labels
+                        .filter { it.confidence >= confidenceThreshold }
+                        .sortedByDescending { it.confidence }
+
                     val concrete = sorted.firstOrNull {
                         it.text.lowercase() !in genericLabels
                     } ?: sorted.firstOrNull()
@@ -52,7 +59,7 @@ object OfflineObjectIdentifier {
                     if (concrete == null) {
                         continuation.resume(
                             IdentifiedObjectResult(
-                                primaryLabel = "Captured Object",
+                                primaryLabel = fallbackLabel,
                                 confidencePercent = 0,
                                 secondaryLabels = emptyList()
                             )
@@ -75,7 +82,7 @@ object OfflineObjectIdentifier {
                     if (!continuation.isActive) return@addOnFailureListener
                     continuation.resume(
                         IdentifiedObjectResult(
-                            primaryLabel = "Captured Object",
+                            primaryLabel = fallbackLabel,
                             confidencePercent = 0,
                             secondaryLabels = emptyList()
                         )

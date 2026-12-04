@@ -33,36 +33,48 @@ object ImageCropper {
     }
 
     /**
-     * Crops the exact region visible inside the centered reticle rectangle on a PreviewView
-     * configured with FILL_CENTER scaling.
+     * Crops an upright camera frame to match the exact aspect ratio visible in PreviewView (FILL_CENTER),
+     * ensuring saved scene images align 1:1 with live viewfinder object detection rectangles.
      */
-    fun cropCenterRectangleFromPreview(
+    fun cropVisiblePreviewBitmap(
         source: Bitmap,
         previewWidth: Int,
-        previewHeight: Int,
-        reticleWidthFraction: Float,
-        reticleHeightFraction: Float
+        previewHeight: Int
     ): Bitmap {
         val srcW = source.width
         val srcH = source.height
-        if (previewWidth <= 0 || previewHeight <= 0) {
-            return cropCenterNormalized(source, reticleWidthFraction, reticleHeightFraction)
-        }
+        if (previewWidth <= 0 || previewHeight <= 0) return source
 
         val scale = max(
             previewWidth.toFloat() / srcW.toFloat(),
             previewHeight.toFloat() / srcH.toFloat()
         )
-        val visibleSrcW = previewWidth.toFloat() / scale
-        val visibleSrcH = previewHeight.toFloat() / scale
+        val visibleW = (previewWidth.toFloat() / scale).roundToInt().coerceIn(16, srcW)
+        val visibleH = (previewHeight.toFloat() / scale).roundToInt().coerceIn(16, srcH)
+        val left = ((srcW - visibleW) / 2f).roundToInt().coerceIn(0, srcW - visibleW)
+        val top = ((srcH - visibleH) / 2f).roundToInt().coerceIn(0, srcH - visibleH)
 
-        val cropW = (visibleSrcW * reticleWidthFraction).roundToInt().coerceIn(16, srcW)
-        val cropH = (visibleSrcH * reticleHeightFraction).roundToInt().coerceIn(16, srcH)
+        return if (left == 0 && top == 0 && visibleW == srcW && visibleH == srcH) {
+            source
+        } else {
+            Bitmap.createBitmap(source, left, top, visibleW, visibleH)
+        }
+    }
 
-        val left = ((srcW - cropW) / 2f).roundToInt().coerceIn(0, srcW - cropW)
-        val top = ((srcH - cropH) / 2f).roundToInt().coerceIn(0, srcH - cropH)
-
-        return Bitmap.createBitmap(source, left, top, cropW, cropH)
+    fun cropNormalizedRect(
+        source: Bitmap,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float
+    ): Bitmap {
+        val srcW = source.width.coerceAtLeast(1)
+        val srcH = source.height.coerceAtLeast(1)
+        val l = (left.coerceIn(0f, 0.95f) * srcW).roundToInt().coerceIn(0, srcW - 2)
+        val t = (top.coerceIn(0f, 0.95f) * srcH).roundToInt().coerceIn(0, srcH - 2)
+        val r = (right.coerceIn(0.05f, 1f) * srcW).roundToInt().coerceIn(l + 2, srcW)
+        val b = (bottom.coerceIn(0.05f, 1f) * srcH).roundToInt().coerceIn(t + 2, srcH)
+        return Bitmap.createBitmap(source, l, t, r - l, b - t)
     }
 
     fun cropCenterNormalized(
@@ -70,13 +82,29 @@ object ImageCropper {
         widthFraction: Float,
         heightFraction: Float
     ): Bitmap {
-        val srcW = source.width
-        val srcH = source.height
-        val cropW = (srcW * widthFraction).roundToInt().coerceIn(16, srcW)
-        val cropH = (srcH * heightFraction).roundToInt().coerceIn(16, srcH)
-        val left = ((srcW - cropW) / 2f).roundToInt().coerceIn(0, srcW - cropW)
-        val top = ((srcH - cropH) / 2f).roundToInt().coerceIn(0, srcH - cropH)
-        return Bitmap.createBitmap(source, left, top, cropW, cropH)
+        val halfW = widthFraction / 2f
+        val halfH = heightFraction / 2f
+        return cropNormalizedRect(
+            source = source,
+            left = 0.5f - halfW,
+            top = 0.5f - halfH,
+            right = 0.5f + halfW,
+            bottom = 0.5f + halfH
+        )
+    }
+
+    fun scaleDownMax(bitmap: Bitmap, maxDimension: Int = 1280): Bitmap {
+        val w = bitmap.width.coerceAtLeast(1)
+        val h = bitmap.height.coerceAtLeast(1)
+        val longest = max(w, h)
+        if (longest <= maxDimension) return bitmap
+        val ratio = maxDimension.toFloat() / longest.toFloat()
+        return Bitmap.createScaledBitmap(
+            bitmap,
+            (w * ratio).roundToInt().coerceAtLeast(1),
+            (h * ratio).roundToInt().coerceAtLeast(1),
+            true
+        )
     }
 
     fun decodeBitmapFromUri(context: Context, uri: Uri, maxDimension: Int = 1280): Bitmap? {

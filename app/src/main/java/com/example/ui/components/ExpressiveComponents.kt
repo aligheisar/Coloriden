@@ -1,23 +1,33 @@
 package com.example.ui.components
 
+import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,8 +38,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -46,36 +58,64 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.analysis.ColorNamingEngine
 import com.example.data.model.ColorSwatchItem
+import com.example.data.model.DetectedRegionItem
 import com.example.ui.theme.AsymmetricCardShape
 import com.example.ui.theme.MonoFontFamily
+import kotlin.math.roundToInt
 
 enum class ColorReadoutFormat {
     HEX, RGB, HSL
 }
 
 @Composable
+fun rememberImageAspectRatio(imagePath: String, fallback: Float = 4f / 3f): Float {
+    return remember(imagePath) {
+        runCatching {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(imagePath, opts)
+            if (opts.outWidth > 0 && opts.outHeight > 0) {
+                (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.55f, 1.9f)
+            } else {
+                fallback
+            }
+        }.getOrDefault(fallback)
+    }
+}
+
+@Composable
 fun ExpressiveFloatingNavBar(
-    isCaptureSelected: Boolean,
+    selectedTabIndex: Int,
     historyCount: Int,
     onSelectCapture: () -> Unit,
     onSelectHistory: () -> Unit,
+    onSelectSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isCaptureSelected = selectedTabIndex == 0
+    val isHistorySelected = selectedTabIndex == 1
+    val isSettingsSelected = selectedTabIndex == 2
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 24.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -83,16 +123,15 @@ fun ExpressiveFloatingNavBar(
             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
             tonalElevation = 8.dp,
             shadowElevation = 10.dp,
-            modifier = Modifier
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                    shape = CircleShape
-                )
+            modifier = Modifier.border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                shape = CircleShape
+            )
         ) {
             Row(
                 modifier = Modifier.padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 NavDockPill(
@@ -104,12 +143,20 @@ fun ExpressiveFloatingNavBar(
                     modifier = Modifier.testTag("nav_capture_tab")
                 )
                 NavDockPill(
-                    selected = !isCaptureSelected,
+                    selected = isHistorySelected,
                     label = stringResource(R.string.nav_history),
-                    icon = if (!isCaptureSelected) Icons.Filled.CollectionsBookmark else Icons.Outlined.CollectionsBookmark,
+                    icon = if (isHistorySelected) Icons.Filled.CollectionsBookmark else Icons.Outlined.CollectionsBookmark,
                     badgeCount = historyCount.takeIf { it > 0 },
                     onClick = onSelectHistory,
                     modifier = Modifier.testTag("nav_history_tab")
+                )
+                NavDockPill(
+                    selected = isSettingsSelected,
+                    label = stringResource(R.string.nav_settings),
+                    icon = if (isSettingsSelected) Icons.Filled.Settings else Icons.Outlined.Settings,
+                    badgeCount = null,
+                    onClick = onSelectSettings,
+                    modifier = Modifier.testTag("nav_settings_tab")
                 )
             }
         }
@@ -144,7 +191,7 @@ private fun NavDockPill(
         label = "navPillContent"
     )
     val horizontalPadding by animateDpAsState(
-        targetValue = if (selected) 20.dp else 16.dp,
+        targetValue = if (selected) 16.dp else 13.dp,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "navPillPad"
     )
@@ -158,20 +205,27 @@ private fun NavDockPill(
             .padding(horizontal = horizontalPadding, vertical = 10.dp)
             .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = null,
+            contentDescription = label,
             tint = contentColor,
             modifier = Modifier.size(20.dp)
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = contentColor,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-        )
+        AnimatedVisibility(
+            visible = selected || badgeCount == null,
+            enter = fadeIn() + expandHorizontally(),
+            exit = fadeOut() + shrinkHorizontally()
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
         if (badgeCount != null) {
             Box(
                 modifier = Modifier
@@ -180,7 +234,7 @@ private fun NavDockPill(
                         if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
                         else MaterialTheme.colorScheme.primaryContainer
                     )
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -189,6 +243,108 @@ private fun NavDockPill(
                     color = if (selected) MaterialTheme.colorScheme.onPrimary
                     else MaterialTheme.colorScheme.onPrimaryContainer
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Draws ONLY the detected object bounding rectangles over a full-scene image
+ * (no static center rectangle). Tapping any object box selects that object's palette.
+ */
+@Composable
+fun ObjectBoxesOverlay(
+    regions: List<DetectedRegionItem>,
+    selectedIndex: Int,
+    onSelectRegion: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val widthPx = with(density) { maxWidth.toPx() }
+        val heightPx = with(density) { maxHeight.toPx() }
+
+        regions.forEachIndexed { idx, region ->
+            val isSelected = idx == selectedIndex
+            val accentColor = Color(region.dominantArgb)
+            val animAlpha by animateFloatAsState(
+                targetValue = if (isSelected) 1f else 0.72f,
+                animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                label = "boxAlpha_$idx"
+            )
+
+            val boxLeftPx = (region.left.coerceIn(0f, 1f) * widthPx)
+            val boxTopPx = (region.top.coerceIn(0f, 1f) * heightPx)
+            val boxRightPx = (region.right.coerceIn(0f, 1f) * widthPx)
+            val boxBottomPx = (region.bottom.coerceIn(0f, 1f) * heightPx)
+            val boxWidthDp = with(density) { (boxRightPx - boxLeftPx).coerceAtLeast(36f).toDp() }
+            val boxHeightDp = with(density) { (boxBottomPx - boxTopPx).coerceAtLeast(36f).toDp() }
+
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(boxLeftPx.roundToInt(), boxTopPx.roundToInt()) }
+                    .width(boxWidthDp)
+                    .height(boxHeightDp)
+                    .clickable { onSelectRegion(idx) }
+                    .testTag("scene_object_box_$idx")
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cornerPx = 14.dp.toPx()
+                    if (isSelected) {
+                        drawRoundRect(
+                            color = accentColor.copy(alpha = 0.14f),
+                            cornerRadius = CornerRadius(cornerPx, cornerPx)
+                        )
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.92f),
+                            cornerRadius = CornerRadius(cornerPx, cornerPx),
+                            style = Stroke(width = 4.dp.toPx())
+                        )
+                    }
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = animAlpha),
+                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                        style = Stroke(width = if (isSelected) 2.5.dp.toPx() else 1.75.dp.toPx())
+                    )
+                }
+
+                // Compact label pill anchored inside top-left of object rectangle
+                val pillTopOffset = if (boxTopPx < 28f) 4.dp else 6.dp
+                Surface(
+                    shape = CircleShape,
+                    color = if (isSelected) Color(0xFF171520).copy(alpha = 0.92f)
+                    else Color(0xFF171520).copy(alpha = 0.72f),
+                    shadowElevation = if (isSelected) 4.dp else 0.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 6.dp, top = pillTopOffset)
+                        .border(
+                            width = 1.dp,
+                            color = if (isSelected) accentColor else Color.White.copy(alpha = 0.25f),
+                            shape = CircleShape
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                        )
+                        Text(
+                            text = region.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
     }

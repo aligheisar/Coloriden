@@ -20,9 +20,36 @@ interface CapturedPaletteDao {
     @Query("UPDATE captured_palettes SET objectLabel = :newLabel WHERE id = :id")
     suspend fun updateLabel(id: Long, newLabel: String)
 
+    @Query(
+        """
+        UPDATE captured_palettes
+        SET objectLabel = :objectLabel,
+            secondaryLabelsJson = :secondaryLabelsJson,
+            confidencePercent = :confidencePercent,
+            swatchesJson = :swatchesJson,
+            regionsJson = :regionsJson,
+            dominantArgb = :dominantArgb,
+            colorFamily = :colorFamily
+        WHERE id = :id
+        """
+    )
+    suspend fun updateRegions(
+        id: Long,
+        objectLabel: String,
+        secondaryLabelsJson: String,
+        confidencePercent: Int,
+        swatchesJson: String,
+        regionsJson: String,
+        dominantArgb: Int,
+        colorFamily: String
+    )
+
     @Query("SELECT imagePath FROM captured_palettes WHERE id = :id")
     suspend fun getImagePathById(id: Long): String?
 
     @Query("DELETE FROM captured_palettes WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM captured_palettes")
+    suspend fun deleteAll()
 }

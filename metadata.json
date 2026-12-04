@@ -1,6 +1,6 @@
 {
   "name": "Color Iden",
-  "description": "Offline camera object identifier and color palette extractor with local history archive.",
+  "description": "Offline Android camera app for multi-object detection and color palette extraction with a local visual archive.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

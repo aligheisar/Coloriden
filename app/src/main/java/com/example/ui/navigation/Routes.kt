@@ -9,4 +9,7 @@ data object CaptureRoute
 data object HistoryRoute
 
 @Serializable
+data object SettingsRoute
+
+@Serializable
 data class PaletteDetailRoute(val itemId: Long)

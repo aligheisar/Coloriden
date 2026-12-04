@@ -4,24 +4,24 @@
     <!-- Navigation -->
     <string name="nav_capture">Capture</string>
     <string name="nav_history">History</string>
+    <string name="nav_settings">Settings</string>
 
     <!-- Capture Screen -->
     <string name="capture_title">Color Iden</string>
-    <string name="capture_subtitle_offline">On-device lens</string>
-    <string name="capture_hint">Center an object inside the frame</string>
-    <string name="capture_button_cd">Capture object and extract color palette</string>
+    <string name="capture_hint_scanning">Point at objects to detect palettes</string>
+    <string name="capture_hint_detected_single">1 object detected · Tap shutter</string>
+    <string name="capture_hint_detected_multi">%1$d objects detected · Tap shutter</string>
+    <string name="capture_button_cd">Capture scene objects and extract color palettes</string>
     <string name="flash_toggle_cd">Toggle camera flash</string>
     <string name="gallery_pick_cd">Pick image from gallery</string>
     <string name="gallery_pick_label">Photo</string>
-    <string name="reticle_small">Compact</string>
-    <string name="reticle_medium">Standard</string>
-    <string name="reticle_large">Wide</string>
-    <string name="live_palette_label">Live center palette</string>
-    <string name="analyzing_object">Identifying object &amp; colors…</string>
+    <string name="analyzing_object">Detecting objects &amp; palettes…</string>
+    <string name="objects_badge_single">1 object</string>
+    <string name="objects_badge_multi">%1$d objects</string>
 
     <!-- Camera Permission -->
-    <string name="permission_camera_title">Point, frame &amp; capture colors</string>
-    <string name="permission_camera_body">Color Iden uses your camera locally on your device to frame objects in the center rectangle and extract their color palette. Nothing is uploaded.</string>
+    <string name="permission_camera_title">Point, detect &amp; capture palettes</string>
+    <string name="permission_camera_body">Color Iden detects objects in your camera locally on-device and extracts a separate color palette for every item in the scene. Nothing leaves your phone.</string>
     <string name="permission_camera_cta">Enable Camera</string>
     <string name="permission_or_pick_photo">Or pick a photo from device</string>
 
@@ -34,35 +34,80 @@
     <string name="action_save">Save</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_done">Done</string>
-    <string name="action_view_detail">Open Details</string>
+    <string name="action_view_detail">Edit &amp; Details</string>
     <string name="action_delete">Delete</string>
-    <string name="delete_confirm_title">Delete this palette?</string>
-    <string name="delete_confirm_body">This will remove the saved object photo and color palette from your device.</string>
+    <string name="delete_confirm_title">Delete this scene?</string>
+    <string name="delete_confirm_body">This will remove the saved scene photo and all object palettes from your device.</string>
     <string name="copied_color_toast">Copied %1$s</string>
     <string name="palette_distribution">Color balance</string>
-    <string name="extracted_swatches">Extracted palette</string>
-    <string name="detected_tags">Detected traits</string>
+    <string name="extracted_swatches">Object palette</string>
+    <string name="scene_objects_label">Objects in scene</string>
     <string name="color_format_hex">HEX</string>
     <string name="color_format_rgb">RGB</string>
     <string name="color_format_hsl">HSL</string>
     <string name="back_cd">Navigate back</string>
-    <string name="delete_cd">Delete palette</string>
+    <string name="delete_cd">Delete scene</string>
+    <string name="cropped_object_cd">Scene photo of %1$s</string>
+
+    <!-- Detail Interactive Region Editor -->
+    <string name="edit_boxes_action">Edit Boxes</string>
+    <string name="done_editing_boxes">Save Boxes</string>
+    <string name="add_box_action">Add Box</string>
+    <string name="remove_box_action">Remove</string>
+    <string name="edit_boxes_hint">Drag inside a box to move, or drag corners to resize. Palettes update automatically.</string>
+    <string name="reanalyzing_region">Updating region palette…</string>
 
     <!-- History Screen -->
     <string name="history_title">Palette Archive</string>
-    <string name="history_count_single">1 capture</string>
-    <string name="history_count_plural">%1$d captures</string>
+    <string name="history_count_single">1 scene</string>
+    <string name="history_count_plural">%1$d scenes</string>
     <string name="history_search_hint">Search objects or colors…</string>
     <string name="clear_search_cd">Clear search</string>
+    <string name="view_mode_timeline">Timeline</string>
+    <string name="view_mode_by_object">By Object</string>
+    <string name="view_mode_similar">Similar Shots</string>
+    <string name="similar_cluster_title">Similar scene group · %1$d shots</string>
+    <string name="similar_unique_title">Unique scenes</string>
+    <string name="object_group_count_single">1 match</string>
+    <string name="object_group_count_plural">%1$d matches</string>
     <string name="filter_all">All</string>
     <string name="filter_warm">Warm</string>
     <string name="filter_cool">Cool</string>
     <string name="filter_earthy">Earthy</string>
     <string name="filter_neutral">Neutral</string>
     <string name="empty_history_title">No palettes captured yet</string>
-    <string name="empty_history_body">Frame any object inside the center rectangle to identify it offline and save its color palette here.</string>
+    <string name="empty_history_body">Point your camera at a scene to detect multiple objects offline and save a color palette for each one.</string>
     <string name="empty_history_cta">Open Camera</string>
-    <string name="empty_filter_title">No matching palettes</string>
+    <string name="empty_filter_title">No matching scenes</string>
     <string name="empty_filter_body">Try clearing your search or choosing another color family filter.</string>
-    <string name="cropped_object_cd">Cropped image of %1$s</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_subtitle">Offline studio preferences</string>
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_theme_label">Theme mode</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_dynamic_color_title">Material You colors</string>
+    <string name="settings_dynamic_color_desc">Match system wallpaper accent colors (Android 12+)</string>
+    <string name="settings_section_detection">Object Detection</string>
+    <string name="settings_max_objects_title">Max objects per scene</string>
+    <string name="settings_max_objects_value">%1$d objects</string>
+    <string name="settings_sensitivity_title">Label sensitivity</string>
+    <string name="settings_sensitivity_relaxed">Relaxed</string>
+    <string name="settings_sensitivity_balanced">Balanced</string>
+    <string name="settings_sensitivity_strict">Strict</string>
+    <string name="settings_section_palette">Color &amp; Feedback</string>
+    <string name="settings_default_format_title">Default color format</string>
+    <string name="settings_swatch_count_title">Colors per object</string>
+    <string name="settings_haptics_title">Haptic feedback</string>
+    <string name="settings_haptics_desc">Subtle vibration on capture, edits, and color copies</string>
+    <string name="settings_section_storage">On-Device Storage</string>
+    <string name="settings_storage_summary">%1$d saved scenes · %2$s used locally</string>
+    <string name="settings_clear_history_cta">Clear All Captures</string>
+    <string name="settings_clear_confirm_title">Clear entire archive?</string>
+    <string name="settings_clear_confirm_body">All saved scene photos and object palettes on this device will be permanently deleted.</string>
+    <string name="settings_history_cleared_toast">All local captures cleared</string>
+    <string name="settings_version_footer">Color Iden v%1$s · 100% On-Device</string>
 </resources>

@@ -1,9 +1,13 @@
 package com.example.ui.history
 
 import android.text.format.DateUtils
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,16 +20,17 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -36,8 +41,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesomeMotion
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -70,6 +78,7 @@ import com.example.R
 import com.example.analysis.ColorNamingEngine
 import com.example.data.model.CapturedPaletteItem
 import com.example.data.model.ColorFamilyFilter
+import com.example.data.model.HistoryViewMode
 import com.example.ui.components.ProportionalColorBar
 import com.example.ui.theme.AsymmetricCardShape
 import com.example.ui.theme.MonoFontFamily
@@ -98,13 +107,11 @@ fun HistoryScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = stringResource(R.string.history_title),
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-            }
+            Text(
+                text = stringResource(R.string.history_title),
+                style = MaterialTheme.typography.displaySmall,
+                color = MaterialTheme.colorScheme.onBackground
+            )
 
             if (uiState.totalCount > 0) {
                 Surface(
@@ -176,6 +183,17 @@ fun HistoryScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            // View Mode Segmented Switcher (Timeline / By Object / Similar Shots)
+            HistoryViewModeSwitcher(
+                selectedMode = uiState.viewMode,
+                onSelectMode = viewModel::onViewModeChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             // Color Family Filter Chips
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp),
@@ -239,24 +257,105 @@ fun HistoryScreen(
                 }
             }
         } else {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val columns = if (maxWidth >= 640.dp) 2 else 1
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    contentPadding = PaddingValues(
-                        start = 20.dp,
-                        end = 20.dp,
-                        top = 6.dp,
-                        bottom = 112.dp
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxSize()
+            AnimatedContent(
+                targetState = uiState.viewMode,
+                transitionSpec = {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    (slideInHorizontally { if (forward) it / 8 else -it / 8 } + fadeIn())
+                        .togetherWith(slideOutHorizontally { if (forward) -it / 8 else it / 8 } + fadeOut())
+                },
+                label = "historyViewModeTransition",
+                modifier = Modifier.fillMaxSize()
+            ) { mode ->
+                when (mode) {
+                    HistoryViewMode.TIMELINE -> TimelineHistoryList(
+                        items = uiState.items,
+                        onOpenDetail = onOpenDetail
+                    )
+
+                    HistoryViewMode.BY_OBJECT -> ByObjectGroupedList(
+                        groups = uiState.objectGroups,
+                        onOpenDetail = onOpenDetail
+                    )
+
+                    HistoryViewMode.SIMILAR_SHOTS -> SimilarShotsGroupedList(
+                        clusters = uiState.similarClusters,
+                        uniqueItems = uiState.uniqueSimilarItems,
+                        onOpenDetail = onOpenDetail
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryViewModeSwitcher(
+    selectedMode: HistoryViewMode,
+    onSelectMode: (HistoryViewMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            HistoryViewMode.entries.forEach { mode ->
+                val selected = mode == selectedMode
+                val (label, icon) = when (mode) {
+                    HistoryViewMode.TIMELINE ->
+                        stringResource(R.string.view_mode_timeline) to Icons.Default.Schedule
+                    HistoryViewMode.BY_OBJECT ->
+                        stringResource(R.string.view_mode_by_object) to Icons.Default.Category
+                    HistoryViewMode.SIMILAR_SHOTS ->
+                        stringResource(R.string.view_mode_similar) to Icons.Default.AutoAwesomeMotion
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (selected) MaterialTheme.colorScheme.primary
+                            else Color.Transparent
+                        )
+                        .clickable { onSelectMode(mode) }
+                        .padding(horizontal = 8.dp, vertical = 9.dp)
+                        .testTag("view_mode_${mode.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    items(uiState.items, key = { it.id }) { item ->
-                        HistoryPaletteCard(
-                            item = item,
-                            onClick = { onOpenDetail(item.id) }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (selected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -266,7 +365,341 @@ fun HistoryScreen(
 }
 
 @Composable
-private fun HistoryPaletteCard(
+private fun TimelineHistoryList(
+    items: List<CapturedPaletteItem>,
+    onOpenDetail: (Long) -> Unit
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val columns = if (maxWidth >= 640.dp) 2 else 1
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 6.dp,
+                bottom = 116.dp
+            ),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(items, key = { it.id }) { item ->
+                HistorySceneCard(
+                    item = item,
+                    onClick = { onOpenDetail(item.id) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ByObjectGroupedList(
+    groups: List<ObjectGroupSection>,
+    onOpenDetail: (Long) -> Unit
+) {
+    LazyColumn(
+        contentPadding = PaddingValues(
+            start = 20.dp,
+            end = 20.dp,
+            top = 6.dp,
+            bottom = 116.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        items(groups, key = { it.objectLabel }) { group ->
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = group.objectLabel,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = if (group.occurrences.size == 1) {
+                                stringResource(R.string.object_group_count_single)
+                            } else {
+                                stringResource(R.string.object_group_count_plural, group.occurrences.size)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(
+                        items = group.occurrences,
+                        key = { "${it.scene.id}_${it.region.regionId}" }
+                    ) { occ ->
+                        ObjectOccurrenceCard(
+                            occurrence = occ,
+                            onClick = { onOpenDetail(occ.scene.id) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimilarShotsGroupedList(
+    clusters: List<List<CapturedPaletteItem>>,
+    uniqueItems: List<CapturedPaletteItem>,
+    onOpenDetail: (Long) -> Unit
+) {
+    LazyColumn(
+        contentPadding = PaddingValues(
+            start = 20.dp,
+            end = 20.dp,
+            top = 6.dp,
+            bottom = 116.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        items(
+            items = clusters,
+            key = { cluster -> "cluster_${cluster.first().id}" }
+        ) { cluster ->
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(28.dp)
+                    )
+            ) {
+                Column(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.similar_cluster_title, cluster.size),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy((-4).dp)) {
+                            cluster.take(4).forEach { shot ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(shot.dominantArgb))
+                                        .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                )
+                            }
+                        }
+                    }
+
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(cluster, key = { it.id }) { shot ->
+                            CompactSimilarShotCard(
+                                item = shot,
+                                onClick = { onOpenDetail(shot.id) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (uniqueItems.isNotEmpty()) {
+            item(key = "unique_header") {
+                Text(
+                    text = stringResource(R.string.similar_unique_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            items(uniqueItems, key = { "unique_${it.id}" }) { item ->
+                HistorySceneCard(
+                    item = item,
+                    onClick = { onOpenDetail(item.id) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ObjectOccurrenceCard(
+    occurrence: ObjectOccurrence,
+    onClick: () -> Unit
+) {
+    val region = occurrence.region
+    val dominant = region.swatches.firstOrNull()
+    val relativeTime = remember(occurrence.scene.createdAtMillis) {
+        DateUtils.getRelativeTimeSpanString(
+            occurrence.scene.createdAtMillis,
+            System.currentTimeMillis(),
+            DateUtils.MINUTE_IN_MILLIS
+        ).toString()
+    }
+
+    Surface(
+        shape = AsymmetricCardShape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .width(216.dp)
+            .clip(AsymmetricCardShape)
+            .clickable(onClick = onClick)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                shape = AsymmetricCardShape
+            )
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            AsyncImage(
+                model = File(occurrence.scene.imagePath),
+                contentDescription = stringResource(R.string.cropped_object_cd, region.label),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(104.dp)
+                    .clip(RoundedCornerShape(18.dp))
+            )
+
+            Text(
+                text = relativeTime,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+
+            if (dominant != null) {
+                val isLight = ColorNamingEngine.isLightColor(dominant.argb)
+                Surface(
+                    shape = CircleShape,
+                    color = Color(dominant.argb)
+                ) {
+                    Text(
+                        text = "${dominant.name} · ${dominant.hex}",
+                        fontFamily = MonoFontFamily,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isLight) Color(0xFF171520) else Color(0xFFFAF7F2),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            ProportionalColorBar(swatches = region.swatches, heightDp = 18)
+        }
+    }
+}
+
+@Composable
+private fun CompactSimilarShotCard(
+    item: CapturedPaletteItem,
+    onClick: () -> Unit
+) {
+    val relativeTime = remember(item.createdAtMillis) {
+        DateUtils.getRelativeTimeSpanString(
+            item.createdAtMillis,
+            System.currentTimeMillis(),
+            DateUtils.MINUTE_IN_MILLIS
+        ).toString()
+    }
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .width(172.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box {
+                AsyncImage(
+                    model = File(item.imagePath),
+                    contentDescription = stringResource(R.string.cropped_object_cd, item.objectLabel),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(106.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF171520).copy(alpha = 0.78f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                ) {
+                    Text(
+                        text = if (item.regions.size == 1) {
+                            stringResource(R.string.objects_badge_single)
+                        } else {
+                            stringResource(R.string.objects_badge_multi, item.regions.size)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = item.regions.joinToString(", ") { it.label }.ifBlank { item.objectLabel },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = relativeTime,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            ProportionalColorBar(swatches = item.swatches, heightDp = 16)
+        }
+    }
+}
+
+@Composable
+private fun HistorySceneCard(
     item: CapturedPaletteItem,
     onClick: () -> Unit
 ) {
@@ -277,6 +710,12 @@ private fun HistoryPaletteCard(
             System.currentTimeMillis(),
             DateUtils.MINUTE_IN_MILLIS
         ).toString()
+    }
+    val sceneHeadline = remember(item.regions, item.objectLabel) {
+        when {
+            item.regions.size > 1 -> item.regions.take(3).joinToString(" · ") { it.label }
+            else -> item.objectLabel
+        }
     }
 
     Surface(
@@ -303,34 +742,57 @@ private fun HistoryPaletteCard(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AsyncImage(
-                    model = File(item.imagePath),
-                    contentDescription = stringResource(R.string.cropped_object_cd, item.objectLabel),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .border(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                            RoundedCornerShape(20.dp)
-                        )
-                )
+                Box(modifier = Modifier.size(88.dp)) {
+                    AsyncImage(
+                        model = File(item.imagePath),
+                        contentDescription = stringResource(R.string.cropped_object_cd, item.objectLabel),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(20.dp))
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                RoundedCornerShape(20.dp)
+                            )
+                    )
+                    if (item.regions.size > 1) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFF171520).copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(5.dp)
+                        ) {
+                            Text(
+                                text = "${item.regions.size}×",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
 
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
-                        text = item.objectLabel,
-                        style = MaterialTheme.typography.titleLarge,
+                        text = sceneHeadline,
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
 
                     Text(
-                        text = relativeTime,
+                        text = "$relativeTime · " + if (item.regions.size == 1) {
+                            stringResource(R.string.objects_badge_single)
+                        } else {
+                            stringResource(R.string.objects_badge_multi, item.regions.size)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -372,7 +834,7 @@ private fun EmptyHistoryState(
         modifier = modifier
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 28.dp, vertical = 20.dp)
-            .padding(bottom = 104.dp),
+            .padding(bottom = 112.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {

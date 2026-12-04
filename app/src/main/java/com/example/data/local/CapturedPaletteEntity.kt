@@ -10,8 +10,10 @@ data class CapturedPaletteEntity(
     val secondaryLabelsJson: String,
     val confidencePercent: Int,
     val swatchesJson: String,
+    val regionsJson: String = "[]",
     val dominantArgb: Int,
     val colorFamily: String,
+    val perceptualHash: Long = 0L,
     val imagePath: String,
     val createdAtMillis: Long = System.currentTimeMillis()
 )

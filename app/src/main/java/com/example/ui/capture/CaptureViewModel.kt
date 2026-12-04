@@ -6,84 +6,84 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.example.analysis.CenterColorExtractor
-import com.example.analysis.ColorNamingEngine
 import com.example.analysis.ImageCropper
-import com.example.analysis.OfflineObjectIdentifier
+import com.example.analysis.LiveDetectionBox
+import com.example.analysis.OfflineObjectDetector
+import com.example.analysis.PerceptualSimilarityEngine
 import com.example.data.model.CapturedPaletteItem
-import com.example.data.model.ColorSwatchItem
+import com.example.data.preferences.SettingsRepository
+import com.example.data.preferences.UserSettings
 import com.example.data.repository.PaletteHistoryRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class ReticleSize(
-    val widthFraction: Float,
-    val heightFraction: Float
-) {
-    COMPACT(0.48f, 0.30f),
-    STANDARD(0.68f, 0.42f),
-    WIDE(0.84f, 0.54f)
-}
-
 data class CaptureUiState(
-    val reticleSize: ReticleSize = ReticleSize.STANDARD,
     val isFlashOn: Boolean = false,
-    val liveSwatches: List<ColorSwatchItem> = emptyList(),
+    val liveDetections: List<LiveDetectionBox> = emptyList(),
     val isAnalyzing: Boolean = false,
     val capturedResult: CapturedPaletteItem? = null,
+    val selectedRegionIndex: Int = 0,
     val errorMessage: String? = null
 )
 
 class CaptureViewModel(
-    private val repository: PaletteHistoryRepository
+    private val repository: PaletteHistoryRepository,
+    settingsRepository: SettingsRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CaptureUiState())
     val uiState: StateFlow<CaptureUiState> = _uiState.asStateFlow()
 
+    val settingsState: StateFlow<UserSettings> = settingsRepository.settingsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = UserSettings()
+        )
+
     @Volatile
     private var lastLiveSampleMs = 0L
-
-    fun setReticleSize(size: ReticleSize) {
-        _uiState.update { it.copy(reticleSize = size) }
-    }
 
     fun toggleFlash() {
         _uiState.update { it.copy(isFlashOn = !it.isFlashOn) }
     }
 
-    fun onLiveCenterFrame(
+    fun selectResultRegion(index: Int) {
+        _uiState.update { it.copy(selectedRegionIndex = index) }
+    }
+
+    fun onLiveSceneFrame(
         uprightBitmap: Bitmap,
         previewWidth: Int,
         previewHeight: Int
     ) {
         val now = System.currentTimeMillis()
-        if (now - lastLiveSampleMs < 240L || _uiState.value.isAnalyzing) {
+        if (now - lastLiveSampleMs < 220L || _uiState.value.isAnalyzing) {
             uprightBitmap.recycle()
             return
         }
         lastLiveSampleMs = now
+        val maxObjects = settingsState.value.maxObjects
 
-        val reticle = _uiState.value.reticleSize
         viewModelScope.launch(Dispatchers.Default) {
             try {
-                val cropped = ImageCropper.cropCenterRectangleFromPreview(
-                    source = uprightBitmap,
+                val boxes = OfflineObjectDetector.detectLiveBoxes(
+                    uprightBitmap = uprightBitmap,
                     previewWidth = previewWidth,
                     previewHeight = previewHeight,
-                    reticleWidthFraction = reticle.widthFraction,
-                    reticleHeightFraction = reticle.heightFraction
+                    maxObjects = maxObjects
                 )
-                val swatches = CenterColorExtractor.extractLiveSwatches(cropped)
-                if (cropped !== uprightBitmap) cropped.recycle()
-                uprightBitmap.recycle()
-                _uiState.update { it.copy(liveSwatches = swatches) }
+                _uiState.update { it.copy(liveDetections = boxes) }
             } catch (_: Exception) {
+                // Ignore transient live detection failures
+            } finally {
                 runCatching { uprightBitmap.recycle() }
             }
         }
@@ -98,29 +98,32 @@ class CaptureViewModel(
             uprightBitmap.recycle()
             return
         }
-        val reticle = _uiState.value.reticleSize
+        val currentSettings = settingsState.value
         viewModelScope.launch {
             _uiState.update { it.copy(isAnalyzing = true, errorMessage = null) }
             try {
-                val cropped = withContext(Dispatchers.Default) {
-                    ImageCropper.cropCenterRectangleFromPreview(
+                val sceneBitmap = withContext(Dispatchers.Default) {
+                    val visible = ImageCropper.cropVisiblePreviewBitmap(
                         source = uprightBitmap,
                         previewWidth = previewWidth,
-                        previewHeight = previewHeight,
-                        reticleWidthFraction = reticle.widthFraction,
-                        reticleHeightFraction = reticle.heightFraction
+                        previewHeight = previewHeight
                     )
+                    if (visible !== uprightBitmap) {
+                        uprightBitmap.recycle()
+                    }
+                    val scaled = ImageCropper.scaleDownMax(visible, maxDimension = 1280)
+                    if (scaled !== visible) {
+                        visible.recycle()
+                    }
+                    scaled
                 }
-                if (cropped !== uprightBitmap) {
-                    uprightBitmap.recycle()
-                }
-                processCroppedBitmap(cropped)
+                processFullSceneBitmap(sceneBitmap, currentSettings)
             } catch (e: Exception) {
                 runCatching { uprightBitmap.recycle() }
                 _uiState.update {
                     it.copy(
                         isAnalyzing = false,
-                        errorMessage = e.localizedMessage ?: "Unable to process captured frame."
+                        errorMessage = e.localizedMessage ?: "Unable to analyze captured scene."
                     )
                 }
             }
@@ -129,12 +132,12 @@ class CaptureViewModel(
 
     fun analyzeAndSavePickedPhoto(context: Context, uri: Uri) {
         if (_uiState.value.isAnalyzing) return
-        val reticle = _uiState.value.reticleSize
+        val currentSettings = settingsState.value
         viewModelScope.launch {
             _uiState.update { it.copy(isAnalyzing = true, errorMessage = null) }
             try {
                 val decoded = withContext(Dispatchers.IO) {
-                    ImageCropper.decodeBitmapFromUri(context.applicationContext, uri)
+                    ImageCropper.decodeBitmapFromUri(context.applicationContext, uri, maxDimension = 1280)
                 }
                 if (decoded == null) {
                     _uiState.update {
@@ -142,17 +145,7 @@ class CaptureViewModel(
                     }
                     return@launch
                 }
-                val cropped = withContext(Dispatchers.Default) {
-                    ImageCropper.cropCenterNormalized(
-                        source = decoded,
-                        widthFraction = reticle.widthFraction,
-                        heightFraction = reticle.heightFraction
-                    )
-                }
-                if (cropped !== decoded) {
-                    decoded.recycle()
-                }
-                processCroppedBitmap(cropped)
+                processFullSceneBitmap(decoded, currentSettings)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -164,42 +157,57 @@ class CaptureViewModel(
         }
     }
 
-    private suspend fun processCroppedBitmap(cropped: Bitmap) {
+    private suspend fun processFullSceneBitmap(
+        sceneBitmap: Bitmap,
+        settings: UserSettings
+    ) {
         try {
-            val identified = OfflineObjectIdentifier.identify(cropped)
-            val swatches = CenterColorExtractor.extractPalette(cropped, maxColors = 5)
-            val dominantArgb = swatches.firstOrNull()?.argb ?: 0xFF2B59FF.toInt()
-            val family = ColorNamingEngine.classifyColorFamily(dominantArgb)
-
-            val saved = repository.saveCapture(
-                croppedBitmap = cropped,
-                objectLabel = identified.primaryLabel,
-                secondaryLabels = identified.secondaryLabels,
-                confidencePercent = identified.confidencePercent,
-                swatches = swatches,
-                dominantArgb = dominantArgb,
-                colorFamily = family
+            val regions = OfflineObjectDetector.analyzeSceneObjects(
+                sceneBitmap = sceneBitmap,
+                maxObjects = settings.maxObjects,
+                swatchCount = settings.swatchCount,
+                confidenceThreshold = settings.sensitivity.confidenceThreshold
+            )
+            val dHash = withContext(Dispatchers.Default) {
+                PerceptualSimilarityEngine.computeDHash(sceneBitmap)
+            }
+            val saved = repository.saveSceneCapture(
+                sceneBitmap = sceneBitmap,
+                regions = regions,
+                perceptualHash = dHash
             )
             _uiState.update {
                 it.copy(
                     isAnalyzing = false,
-                    capturedResult = saved
+                    capturedResult = saved,
+                    selectedRegionIndex = 0
                 )
             }
         } finally {
-            runCatching { cropped.recycle() }
+            runCatching { sceneBitmap.recycle() }
         }
     }
 
-    fun renameCapturedResult(id: Long, newLabel: String) {
+    fun renameResultRegion(sceneId: Long, regionIndex: Int, newLabel: String) {
         val trimmed = newLabel.trim()
         if (trimmed.isEmpty()) return
+        val current = _uiState.value.capturedResult ?: return
+        if (current.id != sceneId) return
+
+        val updatedRegions = current.regions.mapIndexed { idx, region ->
+            if (idx == regionIndex) region.copy(label = trimmed) else region
+        }
         viewModelScope.launch {
-            repository.updateLabel(id, trimmed)
+            repository.updateRegions(sceneId, updatedRegions)
             _uiState.update { state ->
-                val current = state.capturedResult
-                if (current != null && current.id == id) {
-                    state.copy(capturedResult = current.copy(objectLabel = trimmed))
+                val active = state.capturedResult
+                if (active != null && active.id == sceneId) {
+                    state.copy(
+                        capturedResult = active.copy(
+                            objectLabel = updatedRegions.firstOrNull()?.label ?: trimmed,
+                            regions = updatedRegions
+                        )
+                    )
                 } else {
                     state
                 }
@@ -221,17 +229,20 @@ class CaptureViewModel(
     }
 
     fun dismissResult() {
-        _uiState.update { it.copy(capturedResult = null) }
+        _uiState.update { it.copy(capturedResult = null, selectedRegionIndex = 0) }
     }
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
 
-    class Factory(private val repository: PaletteHistoryRepository) : ViewModelProvider.Factory {
+    class Factory(
+        private val repository: PaletteHistoryRepository,
+        private val settingsRepository: SettingsRepository
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return CaptureViewModel(repository) as T
+            return CaptureViewModel(repository, settingsRepository) as T
         }
     }
 }

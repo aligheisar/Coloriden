@@ -6,6 +6,7 @@ import com.example.data.local.CapturedPaletteDao
 import com.example.data.local.CapturedPaletteEntity
 import com.example.data.model.CapturedPaletteItem
 import com.example.data.model.ColorSwatchItem
+import com.example.data.model.DetectedRegionItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -28,36 +29,68 @@ class PaletteHistoryRepository(
     fun observeItem(id: Long): Flow<CapturedPaletteItem?> =
         dao.observeById(id).map { it?.toDomain() }
 
-    suspend fun saveCapture(
-        croppedBitmap: Bitmap,
-        objectLabel: String,
-        secondaryLabels: List<String>,
-        confidencePercent: Int,
-        swatches: List<ColorSwatchItem>,
-        dominantArgb: Int,
-        colorFamily: String
+    suspend fun saveSceneCapture(
+        sceneBitmap: Bitmap,
+        regions: List<DetectedRegionItem>,
+        perceptualHash: Long
     ): CapturedPaletteItem = withContext(Dispatchers.IO) {
         val capturesDir = File(context.filesDir, "captures").apply { mkdirs() }
-        val fileName = "capture_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
+        val fileName = "scene_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
         val imageFile = File(capturesDir, fileName)
         FileOutputStream(imageFile).use { stream ->
-            croppedBitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream)
+            sceneBitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream)
         }
+
+        val primaryRegion = regions.firstOrNull()
+        val summaryLabel = primaryRegion?.label ?: "Captured Scene"
+        val primarySwatches = primaryRegion?.swatches ?: emptyList()
+        val dominantArgb = primaryRegion?.dominantArgb ?: 0xFF2B59FF.toInt()
+        val colorFamily = primaryRegion?.colorFamily ?: "NEUTRAL"
+        val secondary = regions.drop(1).map { it.label }.distinct().ifEmpty {
+            primaryRegion?.secondaryLabels ?: emptyList()
+        }
+        val confidence = primaryRegion?.confidencePercent ?: 0
 
         val now = System.currentTimeMillis()
         val entity = CapturedPaletteEntity(
-            objectLabel = objectLabel,
-            secondaryLabelsJson = json.encodeToString(secondaryLabels),
-            confidencePercent = confidencePercent,
-            swatchesJson = json.encodeToString(swatches),
+            objectLabel = summaryLabel,
+            secondaryLabelsJson = json.encodeToString(secondary),
+            confidencePercent = confidence,
+            swatchesJson = json.encodeToString(primarySwatches),
+            regionsJson = json.encodeToString(regions),
             dominantArgb = dominantArgb,
             colorFamily = colorFamily,
+            perceptualHash = perceptualHash,
             imagePath = imageFile.absolutePath,
             createdAtMillis = now
         )
         val insertedId = dao.insert(entity)
         entity.copy(id = insertedId).toDomain()
     }
+
+    suspend fun updateRegions(id: Long, regions: List<DetectedRegionItem>) =
+        withContext(Dispatchers.IO) {
+            val primary = regions.firstOrNull()
+            val summaryLabel = primary?.label ?: "Captured Scene"
+            val primarySwatches = primary?.swatches ?: emptyList()
+            val dominantArgb = primary?.dominantArgb ?: 0xFF2B59FF.toInt()
+            val colorFamily = primary?.colorFamily ?: "NEUTRAL"
+            val secondary = regions.drop(1).map { it.label }.distinct().ifEmpty {
+                primary?.secondaryLabels ?: emptyList()
+            }
+            val confidence = primary?.confidencePercent ?: 0
+
+            dao.updateRegions(
+                id = id,
+                objectLabel = summaryLabel,
+                secondaryLabelsJson = json.encodeToString(secondary),
+                confidencePercent = confidence,
+                swatchesJson = json.encodeToString(primarySwatches),
+                regionsJson = json.encodeToString(regions),
+                dominantArgb = dominantArgb,
+                colorFamily = colorFamily
+            )
+        }
 
     suspend fun updateLabel(id: Long, newLabel: String) {
         val trimmed = newLabel.trim()
@@ -74,6 +107,19 @@ class PaletteHistoryRepository(
         }
     }
 
+    suspend fun clearAll() = withContext(Dispatchers.IO) {
+        dao.deleteAll()
+        val capturesDir = File(context.filesDir, "captures")
+        if (capturesDir.exists()) {
+            capturesDir.listFiles()?.forEach { runCatching { it.delete() } }
+        }
+    }
+
+    suspend fun getCapturesStorageBytes(): Long = withContext(Dispatchers.IO) {
+        val capturesDir = File(context.filesDir, "captures")
+        capturesDir.listFiles()?.sumOf { it.length() } ?: 0L
+    }
+
     private fun CapturedPaletteEntity.toDomain(): CapturedPaletteItem {
         val parsedSwatches = runCatching {
             json.decodeFromString<List<ColorSwatchItem>>(swatchesJson)
@@ -83,14 +129,37 @@ class PaletteHistoryRepository(
             json.decodeFromString<List<String>>(secondaryLabelsJson)
         }.getOrDefault(emptyList())
 
+        val parsedRegions = runCatching {
+            json.decodeFromString<List<DetectedRegionItem>>(regionsJson)
+        }.getOrDefault(emptyList()).ifEmpty {
+            // Backward compatibility for v1 captures without region rectangles
+            listOf(
+                DetectedRegionItem(
+                    regionId = "legacy_$id",
+                    left = 0.08f,
+                    top = 0.08f,
+                    right = 0.92f,
+                    bottom = 0.92f,
+                    label = objectLabel,
+                    secondaryLabels = parsedSecondary,
+                    confidencePercent = confidencePercent,
+                    swatches = parsedSwatches,
+                    dominantArgb = dominantArgb,
+                    colorFamily = colorFamily
+                )
+            )
+        }
+
         return CapturedPaletteItem(
             id = id,
             objectLabel = objectLabel,
             secondaryLabels = parsedSecondary,
             confidencePercent = confidencePercent,
             swatches = parsedSwatches,
+            regions = parsedRegions,
             dominantArgb = dominantArgb,
             colorFamily = colorFamily,
+            perceptualHash = perceptualHash,
             imagePath = imagePath,
             createdAtMillis = createdAtMillis
         )
