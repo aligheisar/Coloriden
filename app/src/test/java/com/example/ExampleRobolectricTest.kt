@@ -3,16 +3,26 @@ package com.example
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.analysis.CenterColorExtractor
 import com.example.analysis.ColorNamingEngine
 import com.example.analysis.ImageCropper
 import com.example.analysis.PerceptualSimilarityEngine
+import com.example.data.model.ColorSwatchItem
 import com.example.data.model.CapturedPaletteItem
 import com.example.data.model.DetectedRegionItem
+import com.example.ui.components.ColorReadoutFormat
+import com.example.ui.detail.PaletteDetailScreen
+import com.example.ui.theme.ColorIdenTheme
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -21,6 +31,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ExampleRobolectricTest {
+
+  @get:Rule
+  val composeTestRule = createComposeRule()
 
   @Test
   fun `app name matches Color Iden`() {
@@ -97,6 +110,83 @@ class ExampleRobolectricTest {
     assertEquals(2, grouped.clusters.first().size)
     assertEquals(1, grouped.uniqueItems.size)
     assertEquals(3L, grouped.uniqueItems.first().id)
+  }
+
+  @Test
+  fun `navigating to settings tab renders options and toggles capture preview without crash`() {
+    composeTestRule.setContent {
+      ColorIdenApp()
+    }
+
+    composeTestRule.onNodeWithTag("nav_settings_tab").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("show_preview_switch").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("show_preview_switch").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("nav_history_tab").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("nav_capture_tab").performClick()
+    composeTestRule.waitForIdle()
+  }
+
+  @Test
+  fun `detail screen renders back button and multi-object selector pills cleanly`() {
+    val scene = CapturedPaletteItem(
+      id = 42L,
+      objectLabel = "Ceramic Mug",
+      secondaryLabels = listOf("Cup", "Tableware"),
+      confidencePercent = 92,
+      swatches = listOf(ColorSwatchItem("#2A5CF2", Color.rgb(42, 92, 242), "Cobalt Blue", "Dominant", 60)),
+      regions = listOf(
+        DetectedRegionItem(
+          regionId = "r1",
+          left = 0.1f,
+          top = 0.2f,
+          right = 0.5f,
+          bottom = 0.7f,
+          label = "Ceramic Mug",
+          dominantArgb = Color.rgb(42, 92, 242),
+          swatches = listOf(ColorSwatchItem("#2A5CF2", Color.rgb(42, 92, 242), "Cobalt Blue", "Dominant", 60))
+        ),
+        DetectedRegionItem(
+          regionId = "r2",
+          left = 0.55f,
+          top = 0.2f,
+          right = 0.9f,
+          bottom = 0.8f,
+          label = "Flowerpot",
+          dominantArgb = Color.rgb(25, 181, 140),
+          swatches = listOf(ColorSwatchItem("#19B58C", Color.rgb(25, 181, 140), "Emerald", "Dominant", 70))
+        )
+      ),
+      dominantArgb = Color.rgb(42, 92, 242),
+      colorFamily = "COOL",
+      perceptualHash = 0L,
+      imagePath = "/tmp/nonexistent.jpg",
+      createdAtMillis = 1_700_000_000_000L
+    )
+
+    composeTestRule.setContent {
+      ColorIdenTheme(darkTheme = true, dynamicColor = false) {
+        PaletteDetailScreen(
+          item = scene,
+          defaultColorFormat = ColorReadoutFormat.HEX,
+          hapticsEnabled = false,
+          onBack = {},
+          onRenameRegion = { _, _ -> },
+          onReanalyzeRegion = { _, _, _, _, _, _ -> null },
+          onSaveRegions = {},
+          onDelete = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("detail_back_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("detail_region_chip_0").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("detail_region_chip_1").assertIsDisplayed().performClick()
   }
 
   private fun sampleScene(

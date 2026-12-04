@@ -51,8 +51,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -230,7 +228,8 @@ fun PaletteDetailScreen(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     tonalElevation = 2.dp
                 ) {
                     IconButton(
@@ -239,7 +238,8 @@ fun PaletteDetailScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.back_cd)
+                            contentDescription = stringResource(R.string.back_cd),
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -280,7 +280,8 @@ fun PaletteDetailScreen(
 
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                        contentColor = MaterialTheme.colorScheme.error,
                         tonalElevation = 2.dp
                     ) {
                         IconButton(
@@ -693,38 +694,61 @@ private fun HeroSceneAndEditorSection(
             }
         }
 
-        // Object Selector Chips
+        // Object Selector Chips (symmetric padding & clean spacing)
         if (regions.size > 1 || isEditingBoxes) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 itemsIndexed(regions) { idx, region ->
                     val isSelected = idx == selectedIndex
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { onSelectRegion(idx) },
-                        leadingIcon = {
+                    val chipContainer = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    }
+                    val chipContent = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                    val borderColor = if (isSelected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = chipContainer,
+                        contentColor = chipContent,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 44.dp)
+                            .clip(CircleShape)
+                            .border(1.dp, borderColor, CircleShape)
+                            .clickable { onSelectRegion(idx) }
+                            .testTag("detail_region_chip_$idx")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .size(12.dp)
+                                    .size(10.dp)
                                     .clip(CircleShape)
                                     .background(Color(region.dominantArgb))
                             )
-                        },
-                        label = {
                             Text(
                                 text = region.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        },
-                        shape = CircleShape,
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        ),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("detail_region_chip_$idx")
-                    )
+                        }
+                    }
                 }
             }
         }

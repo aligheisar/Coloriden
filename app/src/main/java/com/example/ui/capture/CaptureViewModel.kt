@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class CaptureUiState(
     val isFlashOn: Boolean = false,
@@ -30,6 +31,7 @@ data class CaptureUiState(
     val isAnalyzing: Boolean = false,
     val capturedResult: CapturedPaletteItem? = null,
     val selectedRegionIndex: Int = 0,
+    val savedObjectCountNotice: Int? = null,
     val errorMessage: String? = null
 )
 
@@ -48,8 +50,10 @@ class CaptureViewModel(
             initialValue = UserSettings()
         )
 
+    private val liveFrameInFlight = AtomicBoolean(false)
+
     @Volatile
-    private var lastLiveSampleMs = 0L
+    private var lastLiveCompletedMs = 0L
 
     fun toggleFlash() {
         _uiState.update { it.copy(isFlashOn = !it.isFlashOn) }
@@ -59,23 +63,35 @@ class CaptureViewModel(
         _uiState.update { it.copy(selectedRegionIndex = index) }
     }
 
+    fun canAcceptLiveFrame(): Boolean {
+        if (_uiState.value.isAnalyzing) return false
+        if (_uiState.value.capturedResult != null) return false
+        if (liveFrameInFlight.get()) return false
+        return System.currentTimeMillis() - lastLiveCompletedMs >= 340L
+    }
+
     fun onLiveSceneFrame(
         uprightBitmap: Bitmap,
         previewWidth: Int,
         previewHeight: Int
     ) {
-        val now = System.currentTimeMillis()
-        if (now - lastLiveSampleMs < 220L || _uiState.value.isAnalyzing) {
-            uprightBitmap.recycle()
+        if (!canAcceptLiveFrame() || !liveFrameInFlight.compareAndSet(false, true)) {
+            runCatching { uprightBitmap.recycle() }
             return
         }
-        lastLiveSampleMs = now
         val maxObjects = settingsState.value.maxObjects
 
         viewModelScope.launch(Dispatchers.Default) {
+            var workingBitmap: Bitmap? = null
             try {
+                val scaled = ImageCropper.scaleDownMax(uprightBitmap, maxDimension = 480)
+                if (scaled !== uprightBitmap) {
+                    runCatching { uprightBitmap.recycle() }
+                }
+                workingBitmap = scaled
+
                 val boxes = OfflineObjectDetector.detectLiveBoxes(
-                    uprightBitmap = uprightBitmap,
+                    uprightBitmap = scaled,
                     previewWidth = previewWidth,
                     previewHeight = previewHeight,
                     maxObjects = maxObjects
@@ -84,7 +100,12 @@ class CaptureViewModel(
             } catch (_: Exception) {
                 // Ignore transient live detection failures
             } finally {
-                runCatching { uprightBitmap.recycle() }
+                lastLiveCompletedMs = System.currentTimeMillis()
+                liveFrameInFlight.set(false)
+                runCatching { workingBitmap?.recycle() }
+                if (!uprightBitmap.isRecycled) {
+                    runCatching { uprightBitmap.recycle() }
+                }
             }
         }
     }
@@ -95,7 +116,7 @@ class CaptureViewModel(
         previewHeight: Int
     ) {
         if (_uiState.value.isAnalyzing) {
-            uprightBitmap.recycle()
+            runCatching { uprightBitmap.recycle() }
             return
         }
         val currentSettings = settingsState.value
@@ -117,7 +138,11 @@ class CaptureViewModel(
                     }
                     scaled
                 }
-                processFullSceneBitmap(sceneBitmap, currentSettings)
+                processFullSceneBitmap(
+                    sceneBitmap = sceneBitmap,
+                    settings = currentSettings,
+                    showSheet = currentSettings.showCapturedSheetAfterShutter
+                )
             } catch (e: Exception) {
                 runCatching { uprightBitmap.recycle() }
                 _uiState.update {
@@ -145,7 +170,11 @@ class CaptureViewModel(
                     }
                     return@launch
                 }
-                processFullSceneBitmap(decoded, currentSettings)
+                processFullSceneBitmap(
+                    sceneBitmap = decoded,
+                    settings = currentSettings,
+                    showSheet = true
+                )
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -159,7 +188,8 @@ class CaptureViewModel(
 
     private suspend fun processFullSceneBitmap(
         sceneBitmap: Bitmap,
-        settings: UserSettings
+        settings: UserSettings,
+        showSheet: Boolean
     ) {
         try {
             val regions = OfflineObjectDetector.analyzeSceneObjects(
@@ -177,11 +207,20 @@ class CaptureViewModel(
                 perceptualHash = dHash
             )
             _uiState.update {
-                it.copy(
-                    isAnalyzing = false,
-                    capturedResult = saved,
-                    selectedRegionIndex = 0
-                )
+                if (showSheet) {
+                    it.copy(
+                        isAnalyzing = false,
+                        capturedResult = saved,
+                        selectedRegionIndex = 0
+                    )
+                } else {
+                    it.copy(
+                        isAnalyzing = false,
+                        capturedResult = null,
+                        selectedRegionIndex = 0,
+                        savedObjectCountNotice = saved.regions.size
+                    )
+                }
             }
         } finally {
             runCatching { sceneBitmap.recycle() }
@@ -230,6 +269,10 @@ class CaptureViewModel(
 
     fun dismissResult() {
         _uiState.update { it.copy(capturedResult = null, selectedRegionIndex = 0) }
+    }
+
+    fun clearSavedNotice() {
+        _uiState.update { it.copy(savedObjectCountNotice = null) }
     }
 
     fun clearError() {

@@ -9,11 +9,14 @@ import com.example.data.preferences.ThemeMode
 import com.example.data.preferences.UserSettings
 import com.example.data.repository.PaletteHistoryRepository
 import com.example.ui.components.ColorReadoutFormat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class SettingsUiState(
@@ -27,29 +30,29 @@ class SettingsViewModel(
     private val historyRepository: PaletteHistoryRepository
 ) : ViewModel() {
 
-    private val storageBytes = MutableStateFlow(0L)
+    private val refreshTrigger = MutableStateFlow(0)
 
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settingsFlow,
         historyRepository.observeHistory(),
-        storageBytes
-    ) { settings, history, bytes ->
-        storageBytes.value = historyRepository.getCapturesStorageBytes()
+        refreshTrigger
+    ) { settings, history, _ ->
+        val bytes = runCatching { historyRepository.getCapturesStorageBytes() }.getOrDefault(0L)
         SettingsUiState(
             settings = settings,
             savedSceneCount = history.size,
-            storageBytes = if (bytes > 0L || history.isEmpty()) bytes else historyRepository.getCapturesStorageBytes()
+            storageBytes = bytes
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = SettingsUiState()
-    )
+    }
+        .flowOn(Dispatchers.IO)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = SettingsUiState()
+        )
 
     fun refreshStorage() {
-        viewModelScope.launch {
-            storageBytes.value = historyRepository.getCapturesStorageBytes()
-        }
+        refreshTrigger.update { it + 1 }
     }
 
     fun setThemeMode(mode: ThemeMode) {
@@ -80,10 +83,14 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setHapticsEnabled(enabled) }
     }
 
+    fun setShowCapturedSheetAfterShutter(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setShowCapturedSheetAfterShutter(enabled) }
+    }
+
     fun clearAllHistory() {
         viewModelScope.launch {
             historyRepository.clearAll()
-            storageBytes.value = 0L
+            refreshTrigger.update { it + 1 }
         }
     }
 

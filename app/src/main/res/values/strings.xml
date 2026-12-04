@@ -103,11 +103,15 @@
     <string name="settings_swatch_count_title">Colors per object</string>
     <string name="settings_haptics_title">Haptic feedback</string>
     <string name="settings_haptics_desc">Subtle vibration on capture, edits, and color copies</string>
+    <string name="settings_show_preview_title">Show preview after capture</string>
+    <string name="settings_show_preview_desc">Open detected objects and palette sheet after tapping shutter</string>
+    <string name="saved_scene_toast_single">Saved 1 object to archive</string>
+    <string name="saved_scene_toast_multi">Saved %1$d objects to archive</string>
     <string name="settings_section_storage">On-Device Storage</string>
     <string name="settings_storage_summary">%1$d saved scenes · %2$s used locally</string>
     <string name="settings_clear_history_cta">Clear All Captures</string>
     <string name="settings_clear_confirm_title">Clear entire archive?</string>
     <string name="settings_clear_confirm_body">All saved scene photos and object palettes on this device will be permanently deleted.</string>
     <string name="settings_history_cleared_toast">All local captures cleared</string>
-    <string name="settings_version_footer">Color Iden v%1$s · 100% On-Device</string>
+    <string name="settings_version_footer">Color Iden v%1$s · 100%% On-Device</string>
 </resources>

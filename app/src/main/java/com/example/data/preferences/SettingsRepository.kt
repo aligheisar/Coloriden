@@ -33,7 +33,8 @@ data class UserSettings(
     val swatchCount: Int = 5,
     val maxObjects: Int = 5,
     val sensitivity: DetectionSensitivity = DetectionSensitivity.BALANCED,
-    val hapticsEnabled: Boolean = true
+    val hapticsEnabled: Boolean = true,
+    val showCapturedSheetAfterShutter: Boolean = true
 )
 
 class SettingsRepository(private val context: Context) {
@@ -46,6 +47,7 @@ class SettingsRepository(private val context: Context) {
         val MAX_OBJECTS = intPreferencesKey("max_objects")
         val SENSITIVITY = stringPreferencesKey("detection_sensitivity")
         val HAPTICS = booleanPreferencesKey("haptics_enabled")
+        val SHOW_CAPTURED_SHEET = booleanPreferencesKey("show_captured_sheet_after_shutter")
     }
 
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { prefs ->
@@ -62,7 +64,8 @@ class SettingsRepository(private val context: Context) {
             sensitivity = prefs[Keys.SENSITIVITY]
                 ?.let { runCatching { DetectionSensitivity.valueOf(it) }.getOrNull() }
                 ?: DetectionSensitivity.BALANCED,
-            hapticsEnabled = prefs[Keys.HAPTICS] ?: true
+            hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
+            showCapturedSheetAfterShutter = prefs[Keys.SHOW_CAPTURED_SHEET] ?: true
         )
     }
 
@@ -92,5 +95,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setHapticsEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.HAPTICS] = enabled }
+    }
+
+    suspend fun setShowCapturedSheetAfterShutter(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.SHOW_CAPTURED_SHEET] = enabled }
     }
 }

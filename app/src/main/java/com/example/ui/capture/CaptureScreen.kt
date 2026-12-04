@@ -19,19 +19,14 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -109,11 +104,9 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -122,6 +115,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -145,6 +140,7 @@ import com.example.ui.components.rememberImageAspectRatio
 import com.example.ui.theme.MonoFontFamily
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 private const val TAG = "CaptureScreen"
@@ -189,6 +185,18 @@ fun CaptureScreen(
         }
     }
 
+    LaunchedEffect(uiState.savedObjectCountNotice) {
+        uiState.savedObjectCountNotice?.let { count ->
+            val msg = if (count <= 1) {
+                context.getString(R.string.saved_scene_toast_single)
+            } else {
+                context.getString(R.string.saved_scene_toast_multi, count)
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            viewModel.clearSavedNotice()
+        }
+    }
+
     var previewWidth by remember { mutableIntStateOf(0) }
     var previewHeight by remember { mutableIntStateOf(0) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
@@ -215,6 +223,7 @@ fun CaptureScreen(
                 },
                 onImageCaptureReady = { imageCapture = it },
                 onCameraReady = { camera = it },
+                canAcceptFrame = { viewModel.canAcceptLiveFrame() },
                 onAnalysisFrame = { bitmap ->
                     viewModel.onLiveSceneFrame(bitmap, previewWidth, previewHeight)
                 },
@@ -366,13 +375,8 @@ fun CaptureScreen(
                     color = Color.White.copy(alpha = 0.88f)
                 )
 
-                val haloColors = remember(uiState.liveDetections) {
-                    uiState.liveDetections.map { Color(it.dominantArgb) }
-                }
-
                 ExpressiveShutterButton(
                     isAnalyzing = uiState.isAnalyzing,
-                    sceneColors = haloColors,
                     onClick = {
                         if (settings.hapticsEnabled) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -513,16 +517,22 @@ private fun CameraPreviewView(
     onPreviewSizeChanged: (Int, Int) -> Unit,
     onImageCaptureReady: (ImageCapture) -> Unit,
     onCameraReady: (Camera) -> Unit,
+    canAcceptFrame: () -> Boolean,
     onAnalysisFrame: (Bitmap) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val isDisposed = remember { AtomicBoolean(false) }
+    var boundCameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
     DisposableEffect(Unit) {
+        isDisposed.set(false)
         onDispose {
-            analysisExecutor.shutdown()
+            isDisposed.set(true)
+            runCatching { boundCameraProvider?.unbindAll() }
+            runCatching { analysisExecutor.shutdownNow() }
         }
     }
 
@@ -538,23 +548,32 @@ private fun CameraPreviewView(
 
             val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
             cameraProviderFuture.addListener({
+                if (isDisposed.get()) return@addListener
                 val cameraProvider = cameraProviderFuture.get()
+                boundCameraProvider = cameraProvider
+
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
                 val capture = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                     .build()
+                val resolutionSelector = ResolutionSelector.Builder()
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            android.util.Size(640, 480),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                        )
+                    )
+                    .build()
                 val analysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(resolutionSelector)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                     .also { analyzerUseCase ->
-                        var lastProcessedMs = 0L
                         analyzerUseCase.setAnalyzer(analysisExecutor) { imageProxy ->
                             try {
-                                val now = System.currentTimeMillis()
-                                if (now - lastProcessedMs >= 240L) {
-                                    lastProcessedMs = now
+                                if (!isDisposed.get() && canAcceptFrame()) {
                                     val upright = ImageCropper.imageProxyToUprightBitmap(imageProxy)
                                     onAnalysisFrame(upright)
                                 }
@@ -568,15 +587,17 @@ private fun CameraPreviewView(
 
                 try {
                     cameraProvider.unbindAll()
-                    val cam = cameraProvider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        capture,
-                        analysis
-                    )
-                    onImageCaptureReady(capture)
-                    onCameraReady(cam)
+                    if (!isDisposed.get()) {
+                        val cam = cameraProvider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            preview,
+                            capture,
+                            analysis
+                        )
+                        onImageCaptureReady(capture)
+                        onCameraReady(cam)
+                    }
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to bind CameraX use cases", e)
                 }
@@ -767,133 +788,44 @@ private fun LiveSceneStatusBanner(
 @Composable
 private fun ExpressiveShutterButton(
     isAnalyzing: Boolean,
-    sceneColors: List<Color>,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.88f else 1f,
+        targetValue = if (isPressed) 0.90f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
         ),
         label = "shutterScale"
     )
-    val outerCorner by animateDpAsState(
-        targetValue = if (isPressed) 26.dp else 34.dp,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "shutterCorner"
-    )
-    val infiniteTransition = rememberInfiniteTransition(label = "shutterHaloSpin")
-    val ringRotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 7000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ringRotation"
-    )
-
-    val ringColors = remember(sceneColors) {
-        when {
-            sceneColors.size >= 2 -> sceneColors + sceneColors.first()
-            sceneColors.size == 1 -> listOf(
-                sceneColors.first(),
-                Color(0xFF2B59FF),
-                Color(0xFFFF6D42),
-                sceneColors.first()
-            )
-            else -> listOf(
-                Color(0xFF2B59FF),
-                Color(0xFF19B58C),
-                Color(0xFFFFB52E),
-                Color(0xFFFF6D42),
-                Color(0xFF2B59FF)
-            )
-        }
-    }
+    val shutterCd = stringResource(R.string.capture_button_cd)
 
     Box(
         modifier = Modifier
-            .scale(scale)
-            .size(94.dp)
-            .clip(RoundedCornerShape(outerCorner))
+            .size(80.dp)
+            .clip(CircleShape)
+            .background(Color(0xFF171520).copy(alpha = 0.28f))
+            .border(width = 2.5.dp, color = Color.White.copy(alpha = 0.92f), shape = CircleShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 enabled = !isAnalyzing,
                 onClick = onClick
             )
+            .semantics { contentDescription = shutterCd }
+            .padding(7.dp)
             .testTag("shutter_button"),
         contentAlignment = Alignment.Center
     ) {
-        // Rotating Multi-Color Expressive Iris Halo
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokePx = 4.dp.toPx()
-            val inset = strokePx / 2f
-            val cornerPx = outerCorner.toPx()
-
-            drawRoundRect(
-                color = Color(0xFF171520).copy(alpha = 0.55f),
-                cornerRadius = CornerRadius(cornerPx, cornerPx)
-            )
-
-            rotate(ringRotation) {
-                drawRoundRect(
-                    brush = Brush.sweepGradient(ringColors),
-                    topLeft = Offset(inset, inset),
-                    size = Size(size.width - strokePx, size.height - strokePx),
-                    cornerRadius = CornerRadius(cornerPx, cornerPx),
-                    style = Stroke(width = strokePx)
-                )
-            }
-        }
-
-        // Tactile Inner Ceramic Lens Core
         Box(
             modifier = Modifier
-                .size(72.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(Color.White, Color(0xFFF0EDE6))
-                    )
-                )
-                .border(
-                    width = 1.5.dp,
-                    color = Color.Black.copy(alpha = 0.08f),
-                    shape = RoundedCornerShape(24.dp)
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF171520).copy(alpha = 0.07f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.CameraAlt,
-                    contentDescription = stringResource(R.string.capture_button_cd),
-                    tint = Color(0xFF171520),
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-
-            // Active color aperture indicator
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(ringColors.first())
-                    .border(1.5.dp, Color.White, CircleShape)
-            )
-        }
+                .fillMaxSize()
+                .scale(scale)
+                .clip(CircleShape)
+                .background(Color.White)
+        )
     }
 }
 

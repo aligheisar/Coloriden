@@ -1,13 +1,9 @@
 package com.example.ui.history
 
 import android.text.format.DateUtils
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +32,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,8 +56,11 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,6 +83,8 @@ import com.example.data.model.HistoryViewMode
 import com.example.ui.components.ProportionalColorBar
 import com.example.ui.theme.AsymmetricCardShape
 import com.example.ui.theme.MonoFontFamily
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
@@ -257,17 +260,39 @@ fun HistoryScreen(
                 }
             }
         } else {
-            AnimatedContent(
-                targetState = uiState.viewMode,
-                transitionSpec = {
-                    val forward = targetState.ordinal >= initialState.ordinal
-                    (slideInHorizontally { if (forward) it / 8 else -it / 8 } + fadeIn())
-                        .togetherWith(slideOutHorizontally { if (forward) -it / 8 else it / 8 } + fadeOut())
-                },
-                label = "historyViewModeTransition",
-                modifier = Modifier.fillMaxSize()
-            ) { mode ->
-                when (mode) {
+            val pagerState = rememberPagerState(
+                initialPage = uiState.viewMode.ordinal,
+                pageCount = { HistoryViewMode.entries.size }
+            )
+            val scope = rememberCoroutineScope()
+
+            LaunchedEffect(uiState.viewMode) {
+                val targetPage = uiState.viewMode.ordinal
+                if (pagerState.currentPage != targetPage) {
+                    scope.launch {
+                        pagerState.animateScrollToPage(targetPage)
+                    }
+                }
+            }
+
+            LaunchedEffect(pagerState) {
+                snapshotFlow { pagerState.settledPage }
+                    .distinctUntilChanged()
+                    .collect { settled ->
+                        val mode = HistoryViewMode.entries.getOrNull(settled) ?: return@collect
+                        if (mode != uiState.viewMode) {
+                            viewModel.onViewModeChange(mode)
+                        }
+                    }
+            }
+
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("history_view_pager")
+            ) { page ->
+                when (HistoryViewMode.entries[page]) {
                     HistoryViewMode.TIMELINE -> TimelineHistoryList(
                         items = uiState.items,
                         onOpenDetail = onOpenDetail
