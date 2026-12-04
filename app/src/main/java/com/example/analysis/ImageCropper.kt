@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
@@ -14,20 +15,48 @@ import kotlin.math.roundToInt
 
 object ImageCropper {
 
-    fun imageProxyToUprightBitmap(imageProxy: ImageProxy): Bitmap {
-        val raw = imageProxy.toBitmap()
+    fun imageProxyToUprightBitmap(imageProxy: ImageProxy, maxDimension: Int = 1280): Bitmap {
         val rotation = imageProxy.imageInfo.rotationDegrees
-        return if (rotation != 0) {
+        val raw = if (imageProxy.format == ImageFormat.JPEG && imageProxy.planes.isNotEmpty()) {
+            decodeSampledJpegProxy(imageProxy, maxDimension)
+        } else {
+            imageProxy.toBitmap()
+        }
+        val upright = if (rotation != 0) {
             rotateBitmap(raw, rotation).also {
-                if (it !== raw) raw.recycle()
+                if (it !== raw) runCatching { raw.recycle() }
             }
         } else {
             raw
         }
+        return scaleDownMax(upright, maxDimension).also {
+            if (it !== upright) runCatching { upright.recycle() }
+        }
+    }
+
+    private fun decodeSampledJpegProxy(imageProxy: ImageProxy, maxDimension: Int): Bitmap {
+        val buffer = imageProxy.planes[0].buffer
+        buffer.rewind()
+        val bytes = ByteArray(buffer.remaining())
+        buffer.get(bytes)
+
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+        val longest = max(boundsOpts.outWidth, boundsOpts.outHeight)
+        var sampleSize = 1
+        while (longest / sampleSize > maxDimension * 2) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = min(sampleSize, 16)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+            ?: imageProxy.toBitmap()
     }
 
     fun rotateBitmap(bitmap: Bitmap, rotationDegrees: Int): Bitmap {
-        if (rotationDegrees % 360 == 0) return bitmap
+        if (rotationDegrees % 360 == 0 || bitmap.isRecycled) return bitmap
         val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
         return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     }

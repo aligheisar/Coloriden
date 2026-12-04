@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +67,7 @@ import com.example.R
 import com.example.data.preferences.DetectionSensitivity
 import com.example.data.preferences.ThemeMode
 import com.example.ui.components.ColorReadoutFormat
+import com.example.ui.components.HapticHelper
 import com.example.ui.theme.AsymmetricCardShape
 
 @Composable
@@ -74,6 +76,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = uiState.settings
     var showClearDialog by remember { mutableStateOf(false) }
@@ -156,7 +159,10 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = settings.dynamicColor,
-                        onCheckedChange = viewModel::setDynamicColor,
+                        onCheckedChange = { enabled ->
+                            HapticHelper.performTap(context, view, settings.hapticsEnabled)
+                            viewModel.setDynamicColor(enabled)
+                        },
                         modifier = Modifier.testTag("dynamic_color_switch")
                     )
                 }
@@ -280,7 +286,10 @@ fun SettingsScreen(
                 }
                 Switch(
                     checked = settings.showCapturedSheetAfterShutter,
-                    onCheckedChange = viewModel::setShowCapturedSheetAfterShutter,
+                    onCheckedChange = { enabled ->
+                        HapticHelper.performTap(context, view, settings.hapticsEnabled)
+                        viewModel.setShowCapturedSheetAfterShutter(enabled)
+                    },
                     modifier = Modifier.testTag("show_preview_switch")
                 )
             }
@@ -309,7 +318,12 @@ fun SettingsScreen(
                 }
                 Switch(
                     checked = settings.hapticsEnabled,
-                    onCheckedChange = viewModel::setHapticsEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            HapticHelper.performClick(context, view, true)
+                        }
+                        viewModel.setHapticsEnabled(enabled)
+                    },
                     modifier = Modifier.testTag("haptics_switch")
                 )
             }

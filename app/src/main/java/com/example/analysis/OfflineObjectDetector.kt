@@ -7,6 +7,9 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.objects.DetectedObject
 import com.google.mlkit.vision.objects.ObjectDetection
 import com.google.mlkit.vision.objects.defaults.ObjectDetectorOptions
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -48,8 +51,11 @@ object OfflineObjectDetector {
         previewHeight: Int,
         maxObjects: Int = 5
     ): List<LiveDetectionBox> {
+        if (uprightBitmap.isRecycled || uprightBitmap.width < 4 || uprightBitmap.height < 4) {
+            return emptyList()
+        }
         val detected = runDetector(streamDetector, uprightBitmap)
-        if (detected.isEmpty()) return emptyList()
+        if (detected.isEmpty() || uprightBitmap.isRecycled) return emptyList()
 
         val srcW = uprightBitmap.width.coerceAtLeast(1)
         val srcH = uprightBitmap.height.coerceAtLeast(1)
@@ -99,7 +105,10 @@ object OfflineObjectDetector {
         maxObjects: Int = 5,
         swatchCount: Int = 5,
         confidenceThreshold: Float = 0.45f
-    ): List<DetectedRegionItem> {
+    ): List<DetectedRegionItem> = coroutineScope {
+        if (sceneBitmap.isRecycled || sceneBitmap.width < 4 || sceneBitmap.height < 4) {
+            return@coroutineScope emptyList()
+        }
         val detected = runDetector(singleImageDetector, sceneBitmap)
         val srcW = sceneBitmap.width.coerceAtLeast(1).toFloat()
         val srcH = sceneBitmap.height.coerceAtLeast(1).toFloat()
@@ -129,19 +138,21 @@ object OfflineObjectDetector {
             rawRegions
         }
 
-        return finalBoxes.mapIndexed { index, (coords, coarseLabel, _) ->
-            analyzeRegionBox(
-                sceneBitmap = sceneBitmap,
-                regionId = UUID.randomUUID().toString().take(8) + "_$index",
-                left = coords[0],
-                top = coords[1],
-                right = coords[2],
-                bottom = coords[3],
-                swatchCount = swatchCount,
-                confidenceThreshold = confidenceThreshold,
-                fallbackLabel = coarseLabel.ifBlank { "Object ${index + 1}" }
-            )
-        }
+        finalBoxes.mapIndexed { index, (coords, coarseLabel, _) ->
+            async {
+                analyzeRegionBox(
+                    sceneBitmap = sceneBitmap,
+                    regionId = UUID.randomUUID().toString().take(8) + "_$index",
+                    left = coords[0],
+                    top = coords[1],
+                    right = coords[2],
+                    bottom = coords[3],
+                    swatchCount = swatchCount,
+                    confidenceThreshold = confidenceThreshold,
+                    fallbackLabel = coarseLabel.ifBlank { "Object ${index + 1}" }
+                )
+            }
+        }.awaitAll()
     }
 
     suspend fun analyzeRegionBox(

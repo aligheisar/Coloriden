@@ -51,6 +51,7 @@ class CaptureViewModel(
         )
 
     private val liveFrameInFlight = AtomicBoolean(false)
+    private val captureInFlight = AtomicBoolean(false)
 
     @Volatile
     private var lastLiveCompletedMs = 0L
@@ -64,10 +65,26 @@ class CaptureViewModel(
     }
 
     fun canAcceptLiveFrame(): Boolean {
-        if (_uiState.value.isAnalyzing) return false
+        if (captureInFlight.get() || _uiState.value.isAnalyzing) return false
         if (_uiState.value.capturedResult != null) return false
         if (liveFrameInFlight.get()) return false
         return System.currentTimeMillis() - lastLiveCompletedMs >= 340L
+    }
+
+    fun beginCapturePending(): Boolean {
+        if (!captureInFlight.compareAndSet(false, true)) return false
+        _uiState.update { it.copy(isAnalyzing = true, errorMessage = null) }
+        return true
+    }
+
+    fun cancelCapturePending(message: String? = null) {
+        captureInFlight.set(false)
+        _uiState.update {
+            it.copy(
+                isAnalyzing = false,
+                errorMessage = message ?: it.errorMessage
+            )
+        }
     }
 
     fun onLiveSceneFrame(
@@ -75,8 +92,8 @@ class CaptureViewModel(
         previewWidth: Int,
         previewHeight: Int
     ) {
-        if (!canAcceptLiveFrame() || !liveFrameInFlight.compareAndSet(false, true)) {
-            runCatching { uprightBitmap.recycle() }
+        if (uprightBitmap.isRecycled || !canAcceptLiveFrame() || !liveFrameInFlight.compareAndSet(false, true)) {
+            runCatching { if (!uprightBitmap.isRecycled) uprightBitmap.recycle() }
             return
         }
         val maxObjects = settingsState.value.maxObjects
@@ -84,6 +101,7 @@ class CaptureViewModel(
         viewModelScope.launch(Dispatchers.Default) {
             var workingBitmap: Bitmap? = null
             try {
+                if (uprightBitmap.isRecycled) return@launch
                 val scaled = ImageCropper.scaleDownMax(uprightBitmap, maxDimension = 480)
                 if (scaled !== uprightBitmap) {
                     runCatching { uprightBitmap.recycle() }
@@ -97,15 +115,13 @@ class CaptureViewModel(
                     maxObjects = maxObjects
                 )
                 _uiState.update { it.copy(liveDetections = boxes) }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 // Ignore transient live detection failures
             } finally {
                 lastLiveCompletedMs = System.currentTimeMillis()
                 liveFrameInFlight.set(false)
-                runCatching { workingBitmap?.recycle() }
-                if (!uprightBitmap.isRecycled) {
-                    runCatching { uprightBitmap.recycle() }
-                }
+                runCatching { if (workingBitmap?.isRecycled == false) workingBitmap?.recycle() }
+                runCatching { if (!uprightBitmap.isRecycled) uprightBitmap.recycle() }
             }
         }
     }
@@ -115,10 +131,11 @@ class CaptureViewModel(
         previewWidth: Int,
         previewHeight: Int
     ) {
-        if (_uiState.value.isAnalyzing) {
-            runCatching { uprightBitmap.recycle() }
+        if (uprightBitmap.isRecycled) {
+            cancelCapturePending("Unable to read captured frame.")
             return
         }
+        captureInFlight.set(true)
         val currentSettings = settingsState.value
         viewModelScope.launch {
             _uiState.update { it.copy(isAnalyzing = true, errorMessage = null) }
@@ -130,11 +147,11 @@ class CaptureViewModel(
                         previewHeight = previewHeight
                     )
                     if (visible !== uprightBitmap) {
-                        uprightBitmap.recycle()
+                        runCatching { uprightBitmap.recycle() }
                     }
                     val scaled = ImageCropper.scaleDownMax(visible, maxDimension = 1280)
                     if (scaled !== visible) {
-                        visible.recycle()
+                        runCatching { visible.recycle() }
                     }
                     scaled
                 }
@@ -143,20 +160,22 @@ class CaptureViewModel(
                     settings = currentSettings,
                     showSheet = currentSettings.showCapturedSheetAfterShutter
                 )
-            } catch (e: Exception) {
-                runCatching { uprightBitmap.recycle() }
+            } catch (t: Throwable) {
+                runCatching { if (!uprightBitmap.isRecycled) uprightBitmap.recycle() }
                 _uiState.update {
                     it.copy(
                         isAnalyzing = false,
-                        errorMessage = e.localizedMessage ?: "Unable to analyze captured scene."
+                        errorMessage = t.localizedMessage ?: "Unable to analyze captured scene."
                     )
                 }
+            } finally {
+                captureInFlight.set(false)
             }
         }
     }
 
     fun analyzeAndSavePickedPhoto(context: Context, uri: Uri) {
-        if (_uiState.value.isAnalyzing) return
+        if (!captureInFlight.compareAndSet(false, true)) return
         val currentSettings = settingsState.value
         viewModelScope.launch {
             _uiState.update { it.copy(isAnalyzing = true, errorMessage = null) }
@@ -175,13 +194,15 @@ class CaptureViewModel(
                     settings = currentSettings,
                     showSheet = true
                 )
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
                 _uiState.update {
                     it.copy(
                         isAnalyzing = false,
-                        errorMessage = e.localizedMessage ?: "Failed to analyze photo."
+                        errorMessage = t.localizedMessage ?: "Failed to analyze photo."
                     )
                 }
+            } finally {
+                captureInFlight.set(false)
             }
         }
     }

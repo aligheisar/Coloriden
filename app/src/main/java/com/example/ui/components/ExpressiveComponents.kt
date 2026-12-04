@@ -102,11 +102,14 @@ fun rememberImageAspectRatio(imagePath: String, fallback: Float = 4f / 3f): Floa
 fun ExpressiveFloatingNavBar(
     selectedTabIndex: Int,
     historyCount: Int,
+    hapticsEnabled: Boolean,
     onSelectCapture: () -> Unit,
     onSelectHistory: () -> Unit,
     onSelectSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
     val isCaptureSelected = selectedTabIndex == 0
     val isHistorySelected = selectedTabIndex == 1
     val isSettingsSelected = selectedTabIndex == 2
@@ -139,7 +142,10 @@ fun ExpressiveFloatingNavBar(
                     label = stringResource(R.string.nav_capture),
                     icon = if (isCaptureSelected) Icons.Filled.CameraAlt else Icons.Outlined.CameraAlt,
                     badgeCount = null,
-                    onClick = onSelectCapture,
+                    onClick = {
+                        HapticHelper.performTap(context, view, hapticsEnabled)
+                        onSelectCapture()
+                    },
                     modifier = Modifier.testTag("nav_capture_tab")
                 )
                 NavDockPill(
@@ -147,7 +153,10 @@ fun ExpressiveFloatingNavBar(
                     label = stringResource(R.string.nav_history),
                     icon = if (isHistorySelected) Icons.Filled.CollectionsBookmark else Icons.Outlined.CollectionsBookmark,
                     badgeCount = historyCount.takeIf { it > 0 },
-                    onClick = onSelectHistory,
+                    onClick = {
+                        HapticHelper.performTap(context, view, hapticsEnabled)
+                        onSelectHistory()
+                    },
                     modifier = Modifier.testTag("nav_history_tab")
                 )
                 NavDockPill(
@@ -155,7 +164,10 @@ fun ExpressiveFloatingNavBar(
                     label = stringResource(R.string.nav_settings),
                     icon = if (isSettingsSelected) Icons.Filled.Settings else Icons.Outlined.Settings,
                     badgeCount = null,
-                    onClick = onSelectSettings,
+                    onClick = {
+                        HapticHelper.performTap(context, view, hapticsEnabled)
+                        onSelectSettings()
+                    },
                     modifier = Modifier.testTag("nav_settings_tab")
                 )
             }
@@ -178,7 +190,7 @@ private fun NavDockPill(
         } else {
             Color.Transparent
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "navPillColor"
     )
     val contentColor by animateColorAsState(
@@ -187,13 +199,8 @@ private fun NavDockPill(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "navPillContent"
-    )
-    val horizontalPadding by animateDpAsState(
-        targetValue = if (selected) 16.dp else 13.dp,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "navPillPad"
     )
 
     Row(
@@ -202,7 +209,7 @@ private fun NavDockPill(
             .clip(CircleShape)
             .background(containerColor)
             .clickable(onClick = onClick)
-            .padding(horizontal = horizontalPadding, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -211,21 +218,15 @@ private fun NavDockPill(
             imageVector = icon,
             contentDescription = label,
             tint = contentColor,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(19.dp)
         )
-        AnimatedVisibility(
-            visible = selected || badgeCount == null,
-            enter = fadeIn() + expandHorizontally(),
-            exit = fadeOut() + shrinkHorizontally()
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = contentColor,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = contentColor,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
         if (badgeCount != null) {
             Box(
                 modifier = Modifier
@@ -238,7 +239,7 @@ private fun NavDockPill(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = badgeCount.toString(),
+                    text = if (badgeCount > 99) "99+" else badgeCount.toString(),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (selected) MaterialTheme.colorScheme.onPrimary
                     else MaterialTheme.colorScheme.onPrimaryContainer

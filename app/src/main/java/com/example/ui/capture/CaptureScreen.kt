@@ -14,6 +14,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -27,6 +28,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -35,6 +37,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -107,12 +110,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -132,14 +135,17 @@ import com.example.analysis.ImageCropper
 import com.example.analysis.LiveDetectionBox
 import com.example.data.model.CapturedPaletteItem
 import com.example.ui.components.ColorReadoutFormat
+import com.example.ui.components.HapticHelper
 import com.example.ui.components.ObjectBoxesOverlay
 import com.example.ui.components.ProportionalColorBar
 import com.example.ui.components.RenameLabelDialog
 import com.example.ui.components.SwatchDetailCard
 import com.example.ui.components.rememberImageAspectRatio
 import com.example.ui.theme.MonoFontFamily
+import kotlinx.coroutines.delay
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
@@ -149,11 +155,12 @@ private const val TAG = "CaptureScreen"
 @Composable
 fun CaptureScreen(
     viewModel: CaptureViewModel,
+    isTabActive: Boolean,
     onOpenDetail: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
 
@@ -174,6 +181,7 @@ fun CaptureScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
+            HapticHelper.performClick(context, view, settings.hapticsEnabled)
             viewModel.analyzeAndSavePickedPhoto(context, uri)
         }
     }
@@ -187,6 +195,7 @@ fun CaptureScreen(
 
     LaunchedEffect(uiState.savedObjectCountNotice) {
         uiState.savedObjectCountNotice?.let { count ->
+            HapticHelper.performSuccess(context, view, settings.hapticsEnabled)
             val msg = if (count <= 1) {
                 context.getString(R.string.saved_scene_toast_single)
             } else {
@@ -197,15 +206,47 @@ fun CaptureScreen(
         }
     }
 
+    LaunchedEffect(uiState.capturedResult?.id) {
+        if (uiState.capturedResult != null) {
+            HapticHelper.performSuccess(context, view, settings.hapticsEnabled)
+        }
+    }
+
     var previewWidth by remember { mutableIntStateOf(0) }
     var previewHeight by remember { mutableIntStateOf(0) }
+    var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var camera by remember { mutableStateOf<Camera?>(null) }
+    val captureExecutor = remember { Executors.newSingleThreadExecutor() }
 
-    LaunchedEffect(uiState.isFlashOn, camera) {
-        camera?.let { cam ->
-            if (cam.cameraInfo.hasFlashUnit()) {
-                cam.cameraControl.enableTorch(uiState.isFlashOn)
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { captureExecutor.shutdownNow() }
+        }
+    }
+
+    var showShutterFlash by remember { mutableStateOf(false) }
+    LaunchedEffect(showShutterFlash) {
+        if (showShutterFlash) {
+            delay(150L)
+            showShutterFlash = false
+        }
+    }
+
+    var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
+    LaunchedEffect(focusTapOffset) {
+        if (focusTapOffset != null) {
+            delay(850L)
+            focusTapOffset = null
+        }
+    }
+
+    LaunchedEffect(uiState.isFlashOn, camera, isTabActive) {
+        runCatching {
+            camera?.let { cam ->
+                if (cam.cameraInfo.hasFlashUnit()) {
+                    cam.cameraControl.enableTorch(isTabActive && uiState.isFlashOn)
+                }
             }
         }
     }
@@ -216,25 +257,76 @@ fun CaptureScreen(
             .background(Color(0xFF100F16))
     ) {
         if (hasCameraPermission) {
-            CameraPreviewView(
-                onPreviewSizeChanged = { w, h ->
-                    previewWidth = w
-                    previewHeight = h
-                },
-                onImageCaptureReady = { imageCapture = it },
-                onCameraReady = { camera = it },
-                canAcceptFrame = { viewModel.canAcceptLiveFrame() },
-                onAnalysisFrame = { bitmap ->
-                    viewModel.onLiveSceneFrame(bitmap, previewWidth, previewHeight)
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (isTabActive) {
+                            Modifier.pointerInput(camera, previewViewRef) {
+                                detectTapGestures { offset ->
+                                    focusTapOffset = offset
+                                    HapticHelper.performTap(context, view, settings.hapticsEnabled)
+                                    runCatching {
+                                        val pv = previewViewRef ?: return@runCatching
+                                        val cam = camera ?: return@runCatching
+                                        val point = pv.meteringPointFactory.createPoint(offset.x, offset.y)
+                                        val action = FocusMeteringAction.Builder(
+                                            point,
+                                            FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                                        )
+                                            .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                            .build()
+                                        cam.cameraControl.startFocusAndMetering(action)
+                                    }
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                CameraPreviewView(
+                    isTabActive = isTabActive,
+                    onPreviewViewReady = { previewViewRef = it },
+                    onPreviewSizeChanged = { w, h ->
+                        previewWidth = w
+                        previewHeight = h
+                    },
+                    onImageCaptureReady = { imageCapture = it },
+                    onCameraReady = { camera = it },
+                    canAcceptFrame = { isTabActive && viewModel.canAcceptLiveFrame() },
+                    onAnalysisFrame = { bitmap ->
+                        viewModel.onLiveSceneFrame(bitmap, previewWidth, previewHeight)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
 
-            // Live Multi-Object Bounding Rectangles ONLY (no center rectangle)
-            LiveObjectBoxesOverlay(
-                detections = uiState.liveDetections,
-                modifier = Modifier.fillMaxSize()
-            )
+                // Live Multi-Object Bounding Rectangles ONLY (no center rectangle)
+                LiveObjectBoxesOverlay(
+                    detections = uiState.liveDetections,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Tap-to-focus ring feedback
+                val tapPos = focusTapOffset
+                if (tapPos != null) {
+                    FocusRingIndicator(offset = tapPos)
+                }
+
+                // Instant visual shutter flash when Capture is pressed
+                AnimatedVisibility(
+                    visible = showShutterFlash,
+                    enter = fadeIn(animationSpec = tween(40)),
+                    exit = fadeOut(animationSpec = tween(140)),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.White.copy(alpha = 0.42f))
+                    )
+                }
+            }
 
             // Top Expressive Controls
             Column(
@@ -294,6 +386,7 @@ fun CaptureScreen(
                                 .clip(CircleShape)
                                 .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
                                 .clickable {
+                                    HapticHelper.performTap(context, view, settings.hapticsEnabled)
                                     photoPickerLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
@@ -331,7 +424,10 @@ fun CaptureScreen(
                                     .size(48.dp)
                                     .clip(CircleShape)
                                     .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                                    .clickable { viewModel.toggleFlash() }
+                                    .clickable {
+                                        HapticHelper.performTap(context, view, settings.hapticsEnabled)
+                                        viewModel.toggleFlash()
+                                    }
                                     .testTag("flash_toggle_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -378,36 +474,60 @@ fun CaptureScreen(
                 ExpressiveShutterButton(
                     isAnalyzing = uiState.isAnalyzing,
                     onClick = {
-                        if (settings.hapticsEnabled) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val captureUseCase = imageCapture
+                        if (captureUseCase == null) {
+                            Toast.makeText(
+                                context,
+                                "Camera is still starting…",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            return@ExpressiveShutterButton
                         }
-                        val captureUseCase = imageCapture ?: return@ExpressiveShutterButton
-                        captureUseCase.takePicture(
-                            ContextCompat.getMainExecutor(context),
-                            object : ImageCapture.OnImageCapturedCallback() {
-                                override fun onCaptureSuccess(image: ImageProxy) {
-                                    try {
-                                        val bitmap = ImageCropper.imageProxyToUprightBitmap(image)
-                                        viewModel.analyzeAndSaveCameraCapture(
-                                            uprightBitmap = bitmap,
-                                            previewWidth = previewWidth,
-                                            previewHeight = previewHeight
+                        if (!viewModel.beginCapturePending()) {
+                            return@ExpressiveShutterButton
+                        }
+                        HapticHelper.performShutter(context, view, settings.hapticsEnabled)
+                        showShutterFlash = true
+
+                        try {
+                            captureUseCase.takePicture(
+                                captureExecutor,
+                                object : ImageCapture.OnImageCapturedCallback() {
+                                    override fun onCaptureSuccess(image: ImageProxy) {
+                                        try {
+                                            val bitmap = ImageCropper.imageProxyToUprightBitmap(
+                                                imageProxy = image,
+                                                maxDimension = 1280
+                                            )
+                                            viewModel.analyzeAndSaveCameraCapture(
+                                                uprightBitmap = bitmap,
+                                                previewWidth = previewWidth,
+                                                previewHeight = previewHeight
+                                            )
+                                        } catch (t: Throwable) {
+                                            Log.e(TAG, "Failed to process captured frame", t)
+                                            viewModel.cancelCapturePending(
+                                                t.localizedMessage ?: "Capture failed"
+                                            )
+                                        } finally {
+                                            runCatching { image.close() }
+                                        }
+                                    }
+
+                                    override fun onError(exception: ImageCaptureException) {
+                                        Log.e(TAG, "Image capture failed", exception)
+                                        viewModel.cancelCapturePending(
+                                            exception.localizedMessage ?: "Capture failed"
                                         )
-                                    } finally {
-                                        image.close()
                                     }
                                 }
-
-                                override fun onError(exception: ImageCaptureException) {
-                                    Log.e(TAG, "Image capture failed", exception)
-                                    Toast.makeText(
-                                        context,
-                                        exception.localizedMessage ?: "Capture failed",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }
-                        )
+                            )
+                        } catch (t: Throwable) {
+                            Log.e(TAG, "takePicture threw synchronously", t)
+                            viewModel.cancelCapturePending(
+                                t.localizedMessage ?: "Camera busy, please try again"
+                            )
+                        }
                     }
                 )
             }
@@ -479,9 +599,7 @@ fun CaptureScreen(
                 onSelectRegion = { viewModel.selectResultRegion(it) },
                 onCopyColor = { value ->
                     copyToClipboard(context, value)
-                    if (settings.hapticsEnabled) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
+                    HapticHelper.performClick(context, view, settings.hapticsEnabled)
                     Toast.makeText(
                         context,
                         context.getString(R.string.copied_color_toast, value),
@@ -513,10 +631,40 @@ fun CaptureScreen(
 }
 
 @Composable
+private fun FocusRingIndicator(offset: Offset) {
+    val ringSizeDp = 64.dp
+    val halfPx = with(LocalDensity.current) { (ringSizeDp / 2).toPx() }
+    val scale by animateFloatAsState(
+        targetValue = 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "focusRingScale"
+    )
+    Box(
+        modifier = Modifier
+            .offset {
+                IntOffset(
+                    (offset.x - halfPx).roundToInt(),
+                    (offset.y - halfPx).roundToInt()
+                )
+            }
+            .size(ringSizeDp)
+            .scale(scale)
+            .border(2.dp, Color.White.copy(alpha = 0.92f), CircleShape)
+            .padding(10.dp)
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f), CircleShape)
+    )
+}
+
+@Composable
 private fun CameraPreviewView(
+    isTabActive: Boolean,
+    onPreviewViewReady: (PreviewView?) -> Unit,
     onPreviewSizeChanged: (Int, Int) -> Unit,
-    onImageCaptureReady: (ImageCapture) -> Unit,
-    onCameraReady: (Camera) -> Unit,
+    onImageCaptureReady: (ImageCapture?) -> Unit,
+    onCameraReady: (Camera?) -> Unit,
     canAcceptFrame: () -> Boolean,
     onAnalysisFrame: (Bitmap) -> Unit,
     modifier: Modifier = Modifier
@@ -527,10 +675,17 @@ private fun CameraPreviewView(
     val isDisposed = remember { AtomicBoolean(false) }
     var boundCameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
+    val latestCanAcceptFrame by androidx.compose.runtime.rememberUpdatedState(canAcceptFrame)
+    val latestIsTabActive by androidx.compose.runtime.rememberUpdatedState(isTabActive)
+    val latestOnAnalysisFrame by androidx.compose.runtime.rememberUpdatedState(onAnalysisFrame)
+
     DisposableEffect(Unit) {
         isDisposed.set(false)
         onDispose {
             isDisposed.set(true)
+            onImageCaptureReady(null)
+            onCameraReady(null)
+            onPreviewViewReady(null)
             runCatching { boundCameraProvider?.unbindAll() }
             runCatching { analysisExecutor.shutdownNow() }
         }
@@ -543,49 +698,66 @@ private fun CameraPreviewView(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
+                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                 scaleType = PreviewView.ScaleType.FILL_CENTER
             }
+            onPreviewViewReady(previewView)
 
             val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
             cameraProviderFuture.addListener({
                 if (isDisposed.get()) return@addListener
-                val cameraProvider = cameraProviderFuture.get()
-                boundCameraProvider = cameraProvider
+                runCatching {
+                    val cameraProvider = cameraProviderFuture.get()
+                    boundCameraProvider = cameraProvider
 
-                val preview = Preview.Builder().build().also {
-                    it.surfaceProvider = previewView.surfaceProvider
-                }
-                val capture = ImageCapture.Builder()
-                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                    .build()
-                val resolutionSelector = ResolutionSelector.Builder()
-                    .setResolutionStrategy(
-                        ResolutionStrategy(
-                            android.util.Size(640, 480),
-                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                    val preview = Preview.Builder().build().also {
+                        it.surfaceProvider = previewView.surfaceProvider
+                    }
+                    val captureResolution = ResolutionSelector.Builder()
+                        .setResolutionStrategy(
+                            ResolutionStrategy(
+                                android.util.Size(1280, 960),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                            )
                         )
-                    )
-                    .build()
-                val analysis = ImageAnalysis.Builder()
-                    .setResolutionSelector(resolutionSelector)
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
-                    .also { analyzerUseCase ->
-                        analyzerUseCase.setAnalyzer(analysisExecutor) { imageProxy ->
-                            try {
-                                if (!isDisposed.get() && canAcceptFrame()) {
-                                    val upright = ImageCropper.imageProxyToUprightBitmap(imageProxy)
-                                    onAnalysisFrame(upright)
+                        .build()
+                    val capture = ImageCapture.Builder()
+                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                        .setResolutionSelector(captureResolution)
+                        .build()
+                    val analysisResolution = ResolutionSelector.Builder()
+                        .setResolutionStrategy(
+                            ResolutionStrategy(
+                                android.util.Size(640, 480),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                            )
+                        )
+                        .build()
+                    val analysis = ImageAnalysis.Builder()
+                        .setResolutionSelector(analysisResolution)
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                        .also { analyzerUseCase ->
+                            analyzerUseCase.setAnalyzer(analysisExecutor) { imageProxy ->
+                                try {
+                                    if (!isDisposed.get() &&
+                                        latestIsTabActive &&
+                                        latestCanAcceptFrame()
+                                    ) {
+                                        val upright = ImageCropper.imageProxyToUprightBitmap(
+                                            imageProxy = imageProxy,
+                                            maxDimension = 480
+                                        )
+                                        latestOnAnalysisFrame(upright)
+                                    }
+                                } catch (_: Throwable) {
+                                    // Skip frame cleanly
+                                } finally {
+                                    runCatching { imageProxy.close() }
                                 }
-                            } catch (_: Exception) {
-                                // Skip frame cleanly
-                            } finally {
-                                imageProxy.close()
                             }
                         }
-                    }
 
-                try {
                     cameraProvider.unbindAll()
                     if (!isDisposed.get()) {
                         val cam = cameraProvider.bindToLifecycle(
@@ -598,8 +770,8 @@ private fun CameraPreviewView(
                         onImageCaptureReady(capture)
                         onCameraReady(cam)
                     }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to bind CameraX use cases", e)
+                }.onFailure { err ->
+                    Log.e(TAG, "Failed to bind CameraX use cases", err)
                 }
             }, ContextCompat.getMainExecutor(context))
 
@@ -621,8 +793,8 @@ private fun LiveObjectBoxesOverlay(
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
 
-        detections.forEach { box ->
-            key(box.trackingId) {
+        detections.forEachIndexed { idx, box ->
+            key("${box.trackingId}_$idx") {
                 val animLeft by animateFloatAsState(
                     targetValue = box.left,
                     animationSpec = spring(
@@ -793,7 +965,7 @@ private fun ExpressiveShutterButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.90f else 1f,
+        targetValue = if (isPressed || isAnalyzing) 0.86f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
@@ -824,7 +996,7 @@ private fun ExpressiveShutterButton(
                 .fillMaxSize()
                 .scale(scale)
                 .clip(CircleShape)
-                .background(Color.White)
+                .background(if (isAnalyzing) Color.White.copy(alpha = 0.65f) else Color.White)
         )
     }
 }

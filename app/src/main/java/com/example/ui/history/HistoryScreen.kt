@@ -60,12 +60,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -80,6 +83,7 @@ import com.example.analysis.ColorNamingEngine
 import com.example.data.model.CapturedPaletteItem
 import com.example.data.model.ColorFamilyFilter
 import com.example.data.model.HistoryViewMode
+import com.example.ui.components.HapticHelper
 import com.example.ui.components.ProportionalColorBar
 import com.example.ui.theme.AsymmetricCardShape
 import com.example.ui.theme.MonoFontFamily
@@ -90,11 +94,33 @@ import java.io.File
 @Composable
 fun HistoryScreen(
     viewModel: HistoryViewModel,
+    hapticsEnabled: Boolean,
     onOpenDetail: (Long) -> Unit,
     onNavigateToCapture: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val view = LocalView.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    val pagerState = rememberPagerState(
+        initialPage = uiState.viewMode.ordinal,
+        pageCount = { HistoryViewMode.entries.size }
+    )
+    val scope = rememberCoroutineScope()
+    val latestViewMode by rememberUpdatedState(uiState.viewMode)
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settled ->
+                val mode = HistoryViewMode.entries.getOrNull(settled) ?: return@collect
+                if (mode != latestViewMode) {
+                    viewModel.onViewModeChange(mode)
+                    HapticHelper.performTap(context, view, hapticsEnabled)
+                }
+            }
+    }
 
     Column(
         modifier = modifier
@@ -189,7 +215,15 @@ fun HistoryScreen(
             // View Mode Segmented Switcher (Timeline / By Object / Similar Shots)
             HistoryViewModeSwitcher(
                 selectedMode = uiState.viewMode,
-                onSelectMode = viewModel::onViewModeChange,
+                onSelectMode = { mode ->
+                    if (mode != uiState.viewMode) {
+                        HapticHelper.performTap(context, view, hapticsEnabled)
+                        viewModel.onViewModeChange(mode)
+                        scope.launch {
+                            pagerState.animateScrollToPage(mode.ordinal)
+                        }
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
@@ -213,7 +247,10 @@ fun HistoryScreen(
                     }
                     FilterChip(
                         selected = selected,
-                        onClick = { viewModel.onFamilyFilterChange(filter) },
+                        onClick = {
+                            HapticHelper.performTap(context, view, hapticsEnabled)
+                            viewModel.onFamilyFilterChange(filter)
+                        },
                         label = { Text(label) },
                         shape = CircleShape,
                         colors = FilterChipDefaults.filterChipColors(
@@ -260,34 +297,9 @@ fun HistoryScreen(
                 }
             }
         } else {
-            val pagerState = rememberPagerState(
-                initialPage = uiState.viewMode.ordinal,
-                pageCount = { HistoryViewMode.entries.size }
-            )
-            val scope = rememberCoroutineScope()
-
-            LaunchedEffect(uiState.viewMode) {
-                val targetPage = uiState.viewMode.ordinal
-                if (pagerState.currentPage != targetPage) {
-                    scope.launch {
-                        pagerState.animateScrollToPage(targetPage)
-                    }
-                }
-            }
-
-            LaunchedEffect(pagerState) {
-                snapshotFlow { pagerState.settledPage }
-                    .distinctUntilChanged()
-                    .collect { settled ->
-                        val mode = HistoryViewMode.entries.getOrNull(settled) ?: return@collect
-                        if (mode != uiState.viewMode) {
-                            viewModel.onViewModeChange(mode)
-                        }
-                    }
-            }
-
             HorizontalPager(
                 state = pagerState,
+                beyondViewportPageCount = 1,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("history_view_pager")

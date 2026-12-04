@@ -189,6 +189,40 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("detail_region_chip_1").assertIsDisplayed().performClick()
   }
 
+  @Test
+  fun `rapid switching across all tabs works smoothly without crash`() {
+    composeTestRule.setContent {
+      ColorIdenApp()
+    }
+
+    composeTestRule.onNodeWithTag("nav_history_tab").performClick()
+    composeTestRule.onNodeWithTag("nav_settings_tab").performClick()
+    composeTestRule.onNodeWithTag("nav_capture_tab").performClick()
+    composeTestRule.onNodeWithTag("nav_settings_tab").performClick()
+    composeTestRule.onNodeWithTag("nav_history_tab").performClick()
+    composeTestRule.onNodeWithTag("nav_capture_tab").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("nav_capture_tab").assertIsDisplayed()
+  }
+
+  @Test
+  fun `capture pending state activates immediately and rejects duplicate presses`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = com.example.data.local.ColorIdenDatabase.getInstance(context)
+    val repo = com.example.data.repository.PaletteHistoryRepository(context, db.capturedPaletteDao())
+    val settings = com.example.data.preferences.SettingsRepository(context)
+    val vm = com.example.ui.capture.CaptureViewModel(repo, settings)
+
+    assertTrue(vm.beginCapturePending())
+    assertTrue(vm.uiState.value.isAnalyzing)
+    assertTrue(!vm.beginCapturePending())
+
+    vm.cancelCapturePending()
+    assertTrue(!vm.uiState.value.isAnalyzing)
+    assertTrue(vm.beginCapturePending())
+    vm.cancelCapturePending()
+  }
+
   private fun sampleScene(
     id: Long,
     hash: Long,

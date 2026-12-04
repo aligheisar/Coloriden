@@ -74,12 +74,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -92,6 +91,7 @@ import com.example.analysis.ColorNamingEngine
 import com.example.data.model.CapturedPaletteItem
 import com.example.data.model.DetectedRegionItem
 import com.example.ui.components.ColorReadoutFormat
+import com.example.ui.components.HapticHelper
 import com.example.ui.components.ObjectBoxesOverlay
 import com.example.ui.components.ProportionalColorBar
 import com.example.ui.components.RenameLabelDialog
@@ -129,7 +129,7 @@ fun PaletteDetailScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
 
     var format by remember(defaultColorFormat) { mutableStateOf(defaultColorFormat) }
@@ -253,9 +253,7 @@ fun PaletteDetailScreen(
                             } else {
                                 onSaveRegions(draftRegions)
                                 isEditingBoxes = false
-                                if (hapticsEnabled) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                }
+                                HapticHelper.performSuccess(context, view, hapticsEnabled)
                             }
                         },
                         shape = CircleShape,
@@ -372,9 +370,7 @@ fun PaletteDetailScreen(
                                 onFormatChange = { format = it },
                                 onCopy = { value ->
                                     copyToClipboard(context, value)
-                                    if (hapticsEnabled) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
+                                    HapticHelper.performClick(context, view, hapticsEnabled)
                                     Toast.makeText(
                                         context,
                                         context.getString(R.string.copied_color_toast, value),
@@ -444,9 +440,7 @@ fun PaletteDetailScreen(
                             onFormatChange = { format = it },
                             onCopy = { value ->
                                 copyToClipboard(context, value)
-                                if (hapticsEnabled) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
+                                HapticHelper.performClick(context, view, hapticsEnabled)
                                 Toast.makeText(
                                     context,
                                     context.getString(R.string.copied_color_toast, value),
