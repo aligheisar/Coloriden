@@ -1,32 +1,35 @@
 # Color Iden
 
-Offline Android app for multi-object camera detection, per-object color palette extraction, and local visual archiving—built by [@aligheisar](https://github.com/aligheisar) with Jetpack Compose and Material 3 Expressive.
-
-## Overview
-
-> Offline Android camera app for multi-object detection and color palette extraction with a local visual archive.
+An Android camera app that detects objects in a scene and extracts a color palette for each one, running entirely on-device.
 
 ## Features
 
-- **Live Multi-Object Detection**: Tracks multiple objects simultaneously with animated bounding rectangles and live color accents—no fixed center reticle and no internet connection required.
-- **Per-Object Color Palettes**: Extracts dominant and accent swatches (`HEX`, `RGB`, `HSL`) with human-readable color names for every detected object in a scene.
-- **Interactive Box Editor**: Move, resize via corner handles, add, or remove object boxes on any saved capture with automatic on-device re-analysis.
-- **Grouped Local Archive**: Browse saved scenes in **Timeline**, **By Object**, or **Similar Shots** (clustered offline via perceptual difference hashing), with search and color-family filters.
-- **Customizable Preferences**: Configure theme mode (System / Light / Dark), Material You dynamic colors, max objects (`1–5`), detection sensitivity, default color format, swatch count (`4–6`), haptics, and local storage cleanup.
-- **Privacy First**: Runs 100% on-device with zero network permissions.
+- **Real-time object detection**: Tracks multiple objects in the camera viewfinder with bounding overlays, tap-to-focus, flash control, and photo picker import.
+- **Per-object color extraction**: Pulls dominant and accent swatches for each detected region with readable color names and copyable `HEX`, `RGB`, and `HSL` values.
+- **Bounding box editor**: Move, resize, add, or remove detection boxes on saved photos and re-run palette extraction per region.
+- **Local archive**: Saves captures to an on-device Room database with search, color-family filtering, and three views (**Timeline**, **By Object**, and **Similar Shots** grouped via perceptual difference hashing).
+- **Configurable settings**: Adjust theme mode, Material You dynamic colors, max objects per scene (`1–5`), label sensitivity, swatch count (`4–6`), default color format, post-capture preview behavior, and haptics.
 
-## App Identity & Stack
+## Tech Stack
 
-- **Application ID**: `com.aligheisar.coloriden`
-- **UI**: Kotlin, Jetpack Compose, Material 3 Expressive, Navigation Compose
-- **Camera & Media**: CameraX, Android Photo Picker, Coil
-- **On-Device Vision & Color**: ML Kit Object Detection, ML Kit Image Labeling, AndroidX Palette, perceptual `dHash` clustering
-- **Persistence**: Room Database & Jetpack DataStore Preferences
+- **UI**: Kotlin, Jetpack Compose, Material 3, Navigation Compose
+- **Camera & Imaging**: CameraX, Android Photo Picker, Coil
+- **Vision & Color**: ML Kit Object Detection, ML Kit Image Labeling, AndroidX Palette, perceptual `dHash`
+- **Storage**: Room, Jetpack DataStore Preferences
 
-## Building & Testing
+## Permissions
+
+- `CAMERA` for live viewfinder detection and capture
+- `VIBRATE` for optional haptic feedback
+
+No `INTERNET` permission is declared; detection, naming, and storage run locally.
+
+## Build & Test
+
+Requires JDK 21 and Android SDK (compile/target SDK 36, min SDK 24).
 
 ```bash
-# Run unit & Robolectric tests
+# Run unit and Robolectric tests
 ./gradlew :app:testDebugUnitTest
 
 # Build debug APK
@@ -36,7 +39,7 @@ Offline Android app for multi-object camera detection, per-object color palette 
 ./gradlew :app:assembleRelease
 ```
 
-## GitHub Actions & Releases
+## CI & Releases
 
-- **Build & Test** (`.github/workflows/build.yml`): Runs unit tests and uploads the debug APK artifact on pushes and pull requests to `main`/`master`.
-- **Release Version** (`.github/workflows/release.yml`): Builds debug and release APKs on `v*` tag pushes or manual dispatch and attaches them directly to GitHub Releases.
+- **Build & Test** (`.github/workflows/build.yml`): Runs unit tests and builds the debug APK on pushes and pull requests to `main` or `master`.
+- **Release** (`.github/workflows/release.yml`): Builds debug and release APKs on `v*` tags or manual workflow dispatch and attaches them to a GitHub Release.
