@@ -239,6 +239,7 @@ fun ColorIdenApp() {
                         onReanalyzeRegion = { regionId, left, top, right, bottom, fallbackLabel ->
                             val currentPath = item?.imagePath ?: return@PaletteDetailScreen null
                             historyViewModel.reanalyzeRegionFromFile(
+                                context = appContext,
                                 imagePath = currentPath,
                                 regionId = regionId,
                                 left = left,

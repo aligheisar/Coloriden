@@ -3,6 +3,7 @@ package com.example.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.analysis.DeviceCapabilityProfile
 import com.example.data.preferences.DetectionSensitivity
 import com.example.data.preferences.SettingsRepository
 import com.example.data.preferences.ThemeMode
@@ -22,7 +23,9 @@ import kotlinx.coroutines.launch
 data class SettingsUiState(
     val settings: UserSettings = UserSettings(),
     val savedSceneCount: Int = 0,
-    val storageBytes: Long = 0L
+    val storageBytes: Long = 0L,
+    val isLowResourceDevice: Boolean = false,
+    val deviceResourceSummary: String = ""
 )
 
 class SettingsViewModel(
@@ -38,10 +41,13 @@ class SettingsViewModel(
         refreshTrigger
     ) { settings, history, _ ->
         val bytes = runCatching { historyRepository.getCapturesStorageBytes() }.getOrDefault(0L)
+        val capability: DeviceCapabilityProfile = settingsRepository.deviceCapability
         SettingsUiState(
             settings = settings,
             savedSceneCount = history.size,
-            storageBytes = bytes
+            storageBytes = bytes,
+            isLowResourceDevice = capability.isLowResourceDevice,
+            deviceResourceSummary = capability.reason
         )
     }
         .flowOn(Dispatchers.IO)
@@ -85,6 +91,10 @@ class SettingsViewModel(
 
     fun setShowCapturedSheetAfterShutter(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setShowCapturedSheetAfterShutter(enabled) }
+    }
+
+    fun setLiveDetectionEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setLiveDetectionEnabled(enabled) }
     }
 
     fun clearAllHistory() {

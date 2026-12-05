@@ -70,6 +70,16 @@ class PaletteHistoryRepository(
 
     suspend fun updateRegions(id: Long, regions: List<DetectedRegionItem>) =
         withContext(Dispatchers.IO) {
+            val previousMasks = dao.getById(id)?.toDomain()
+                ?.regions
+                ?.mapNotNull { it.maskPath }
+                ?.toSet()
+                .orEmpty()
+            val retainedMasks = regions.mapNotNull { it.maskPath }.toSet()
+            (previousMasks - retainedMasks).forEach { stalePath ->
+                runCatching { File(stalePath).delete() }
+            }
+
             val primary = regions.firstOrNull()
             val summaryLabel = primary?.label ?: "Captured Scene"
             val primarySwatches = primary?.swatches ?: emptyList()
@@ -100,10 +110,14 @@ class PaletteHistoryRepository(
     }
 
     suspend fun deleteItem(id: Long) = withContext(Dispatchers.IO) {
-        val path = dao.getImagePathById(id)
+        val item = dao.getById(id)?.toDomain()
+        val path = item?.imagePath ?: dao.getImagePathById(id)
         dao.deleteById(id)
         if (!path.isNullOrBlank()) {
             runCatching { File(path).delete() }
+        }
+        item?.regions?.forEach { region ->
+            region.maskPath?.let { mPath -> runCatching { File(mPath).delete() } }
         }
     }
 
@@ -113,11 +127,16 @@ class PaletteHistoryRepository(
         if (capturesDir.exists()) {
             capturesDir.listFiles()?.forEach { runCatching { it.delete() } }
         }
+        val masksDir = File(context.filesDir, "masks")
+        if (masksDir.exists()) {
+            masksDir.listFiles()?.forEach { runCatching { it.delete() } }
+        }
     }
 
     suspend fun getCapturesStorageBytes(): Long = withContext(Dispatchers.IO) {
-        val capturesDir = File(context.filesDir, "captures")
-        capturesDir.listFiles()?.sumOf { it.length() } ?: 0L
+        val capturesBytes = File(context.filesDir, "captures").listFiles()?.sumOf { it.length() } ?: 0L
+        val masksBytes = File(context.filesDir, "masks").listFiles()?.sumOf { it.length() } ?: 0L
+        capturesBytes + masksBytes
     }
 
     private fun CapturedPaletteEntity.toDomain(): CapturedPaletteItem {

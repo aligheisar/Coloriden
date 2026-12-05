@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.analysis.DeviceCapabilityChecker
 import com.example.ui.components.ColorReadoutFormat
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -22,8 +23,8 @@ enum class ThemeMode {
 
 enum class DetectionSensitivity(val confidenceThreshold: Float) {
     RELAXED(0.35f),
-    BALANCED(0.50f),
-    STRICT(0.68f)
+    BALANCED(0.45f),
+    STRICT(0.60f)
 }
 
 data class UserSettings(
@@ -34,10 +35,13 @@ data class UserSettings(
     val maxObjects: Int = 5,
     val sensitivity: DetectionSensitivity = DetectionSensitivity.BALANCED,
     val hapticsEnabled: Boolean = true,
-    val showCapturedSheetAfterShutter: Boolean = true
+    val showCapturedSheetAfterShutter: Boolean = true,
+    val liveDetectionEnabled: Boolean = true
 )
 
 class SettingsRepository(private val context: Context) {
+
+    val deviceCapability by lazy { DeviceCapabilityChecker.assess(context.applicationContext) }
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -48,9 +52,11 @@ class SettingsRepository(private val context: Context) {
         val SENSITIVITY = stringPreferencesKey("detection_sensitivity")
         val HAPTICS = booleanPreferencesKey("haptics_enabled")
         val SHOW_CAPTURED_SHEET = booleanPreferencesKey("show_captured_sheet_after_shutter")
+        val LIVE_DETECTION_ENABLED = booleanPreferencesKey("live_detection_enabled")
     }
 
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { prefs ->
+        val defaultLiveEnabled = !deviceCapability.isLowResourceDevice
         UserSettings(
             themeMode = prefs[Keys.THEME_MODE]
                 ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
@@ -65,7 +71,8 @@ class SettingsRepository(private val context: Context) {
                 ?.let { runCatching { DetectionSensitivity.valueOf(it) }.getOrNull() }
                 ?: DetectionSensitivity.BALANCED,
             hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
-            showCapturedSheetAfterShutter = prefs[Keys.SHOW_CAPTURED_SHEET] ?: true
+            showCapturedSheetAfterShutter = prefs[Keys.SHOW_CAPTURED_SHEET] ?: true,
+            liveDetectionEnabled = prefs[Keys.LIVE_DETECTION_ENABLED] ?: defaultLiveEnabled
         )
     }
 
@@ -99,5 +106,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setShowCapturedSheetAfterShutter(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.SHOW_CAPTURED_SHEET] = enabled }
+    }
+
+    suspend fun setLiveDetectionEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.LIVE_DETECTION_ENABLED] = enabled }
     }
 }
