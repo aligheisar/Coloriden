@@ -2,6 +2,8 @@ package com.example.ui.history
 
 import android.text.format.DateUtils
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
@@ -33,6 +35,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -66,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -76,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
@@ -90,6 +95,7 @@ import com.example.ui.theme.MonoFontFamily
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.absoluteValue
 
 @Composable
 fun HistoryScreen(
@@ -220,7 +226,10 @@ fun HistoryScreen(
                         HapticHelper.performTap(context, view, hapticsEnabled)
                         viewModel.onViewModeChange(mode)
                         scope.launch {
-                            pagerState.animateScrollToPage(mode.ordinal)
+                            pagerState.animateScrollToPage(
+                                page = mode.ordinal,
+                                animationSpec = tween(260, easing = FastOutSlowInEasing)
+                            )
                         }
                     }
                 },
@@ -300,26 +309,44 @@ fun HistoryScreen(
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
+                flingBehavior = PagerDefaults.flingBehavior(
+                    state = pagerState,
+                    snapPositionalThreshold = 0.25f
+                ),
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("history_view_pager")
             ) { page ->
-                when (HistoryViewMode.entries[page]) {
-                    HistoryViewMode.TIMELINE -> TimelineHistoryList(
-                        items = uiState.items,
-                        onOpenDetail = onOpenDetail
-                    )
+                val pageOffset = (
+                    (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                    ).absoluteValue.coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val scale = lerp(0.97f, 1f, 1f - pageOffset)
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = lerp(0.65f, 1f, 1f - pageOffset)
+                        }
+                ) {
+                    when (HistoryViewMode.entries[page]) {
+                        HistoryViewMode.TIMELINE -> TimelineHistoryList(
+                            items = uiState.items,
+                            onOpenDetail = onOpenDetail
+                        )
 
-                    HistoryViewMode.BY_OBJECT -> ByObjectGroupedList(
-                        groups = uiState.objectGroups,
-                        onOpenDetail = onOpenDetail
-                    )
+                        HistoryViewMode.BY_OBJECT -> ByObjectGroupedList(
+                            groups = uiState.objectGroups,
+                            onOpenDetail = onOpenDetail
+                        )
 
-                    HistoryViewMode.SIMILAR_SHOTS -> SimilarShotsGroupedList(
-                        clusters = uiState.similarClusters,
-                        uniqueItems = uiState.uniqueSimilarItems,
-                        onOpenDetail = onOpenDetail
-                    )
+                        HistoryViewMode.SIMILAR_SHOTS -> SimilarShotsGroupedList(
+                            clusters = uiState.similarClusters,
+                            uniqueItems = uiState.uniqueSimilarItems,
+                            onOpenDetail = onOpenDetail
+                        )
+                    }
                 }
             }
         }

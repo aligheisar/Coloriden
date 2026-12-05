@@ -690,61 +690,12 @@ private fun HeroSceneAndEditorSection(
 
         // Object Selector Chips (symmetric padding & clean spacing)
         if (regions.size > 1 || isEditingBoxes) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                itemsIndexed(regions) { idx, region ->
-                    val isSelected = idx == selectedIndex
-                    val chipContainer = if (isSelected) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    }
-                    val chipContent = if (isSelected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    }
-                    val borderColor = if (isSelected) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = chipContainer,
-                        contentColor = chipContent,
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 44.dp)
-                            .clip(CircleShape)
-                            .border(1.dp, borderColor, CircleShape)
-                            .clickable { onSelectRegion(idx) }
-                            .testTag("detail_region_chip_$idx")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(region.dominantArgb))
-                            )
-                            Text(
-                                text = region.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
+            com.example.ui.components.ObjectSelectorChipRow(
+                regions = regions,
+                selectedIndex = selectedIndex,
+                tagPrefix = "detail_region_chip",
+                onSelectRegion = onSelectRegion
+            )
         }
 
         // Active Object Headline + Rename

@@ -8,16 +8,22 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -107,6 +113,13 @@ fun ColorIdenApp() {
         val isMainTabsVisible = currentDestination == null || currentDestination.hasRoute<MainTabsRoute>()
 
         var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+        var lastSecondaryTab by rememberSaveable { mutableIntStateOf(1) }
+
+        LaunchedEffect(selectedTabIndex) {
+            if (selectedTabIndex != 0) {
+                lastSecondaryTab = selectedTabIndex
+            }
+        }
 
         Box(modifier = Modifier.fillMaxSize()) {
             NavHost(
@@ -130,35 +143,60 @@ fun ColorIdenApp() {
                             modifier = Modifier.fillMaxSize()
                         )
 
-                        AnimatedContent(
-                            targetState = selectedTabIndex,
-                            transitionSpec = {
-                                fadeIn(animationSpec = tween(150)) togetherWith
-                                    fadeOut(animationSpec = tween(120))
-                            },
-                            label = "mainTabOverlay"
-                        ) { tab ->
-                            when (tab) {
-                                1 -> HistoryScreen(
-                                    viewModel = historyViewModel,
-                                    hapticsEnabled = hapticsEnabled,
-                                    onOpenDetail = { itemId ->
-                                        navController.navigate(PaletteDetailRoute(itemId))
+                        // Opaque directional sheet overlay prevents camera bleed-through between History & Settings
+                        AnimatedVisibility(
+                            visible = selectedTabIndex != 0,
+                            enter = slideInHorizontally(
+                                initialOffsetX = { it / 3 },
+                                animationSpec = tween(250, easing = FastOutSlowInEasing)
+                            ) + fadeIn(tween(190)),
+                            exit = slideOutHorizontally(
+                                targetOffsetX = { it / 3 },
+                                animationSpec = tween(210, easing = FastOutSlowInEasing)
+                            ) + fadeOut(tween(160)),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.background,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                AnimatedContent(
+                                    targetState = lastSecondaryTab,
+                                    transitionSpec = {
+                                        val forward = targetState >= initialState
+                                        val enter = slideInHorizontally(
+                                            initialOffsetX = { if (forward) it / 4 else -it / 4 },
+                                            animationSpec = tween(240, easing = FastOutSlowInEasing)
+                                        ) + fadeIn(tween(190))
+                                        val exit = slideOutHorizontally(
+                                            targetOffsetX = { if (forward) -it / 5 else it / 5 },
+                                            animationSpec = tween(180, easing = FastOutSlowInEasing)
+                                        ) + fadeOut(tween(140))
+                                        enter togetherWith exit
                                     },
-                                    onNavigateToCapture = { selectedTabIndex = 0 },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .pointerInput(Unit) {}
-                                )
+                                    label = "secondaryTabTransition"
+                                ) { tab ->
+                                    when (tab) {
+                                        2 -> SettingsScreen(
+                                            viewModel = settingsViewModel,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .pointerInput(Unit) {}
+                                        )
 
-                                2 -> SettingsScreen(
-                                    viewModel = settingsViewModel,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .pointerInput(Unit) {}
-                                )
-
-                                else -> Box(modifier = Modifier)
+                                        else -> HistoryScreen(
+                                            viewModel = historyViewModel,
+                                            hapticsEnabled = hapticsEnabled,
+                                            onOpenDetail = { itemId ->
+                                                navController.navigate(PaletteDetailRoute(itemId))
+                                            },
+                                            onNavigateToCapture = { selectedTabIndex = 0 },
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .pointerInput(Unit) {}
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -168,13 +206,13 @@ fun ColorIdenApp() {
                     enterTransition = {
                         slideIntoContainer(
                             AnimatedContentTransitionScope.SlideDirection.Start,
-                            animationSpec = tween(260)
-                        ) + fadeIn(tween(180))
+                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                        ) + fadeIn(tween(190))
                     },
                     popExitTransition = {
                         slideOutOfContainer(
                             AnimatedContentTransitionScope.SlideDirection.End,
-                            animationSpec = tween(240)
+                            animationSpec = tween(230, easing = FastOutSlowInEasing)
                         ) + fadeOut(tween(160))
                     }
                 ) { entry ->
@@ -232,8 +270,14 @@ fun ColorIdenApp() {
                     historyCount = historyState.totalCount,
                     hapticsEnabled = hapticsEnabled,
                     onSelectCapture = { selectedTabIndex = 0 },
-                    onSelectHistory = { selectedTabIndex = 1 },
-                    onSelectSettings = { selectedTabIndex = 2 }
+                    onSelectHistory = {
+                        lastSecondaryTab = 1
+                        selectedTabIndex = 1
+                    },
+                    onSelectSettings = {
+                        lastSecondaryTab = 2
+                        selectedTabIndex = 2
+                    }
                 )
             }
         }

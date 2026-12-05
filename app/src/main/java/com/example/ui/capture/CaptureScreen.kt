@@ -97,6 +97,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -137,6 +138,7 @@ import com.example.data.model.CapturedPaletteItem
 import com.example.ui.components.ColorReadoutFormat
 import com.example.ui.components.HapticHelper
 import com.example.ui.components.ObjectBoxesOverlay
+import com.example.ui.components.ObjectSelectorChipRow
 import com.example.ui.components.ProportionalColorBar
 import com.example.ui.components.RenameLabelDialog
 import com.example.ui.components.SwatchDetailCard
@@ -234,6 +236,9 @@ fun CaptureScreen(
     }
 
     var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
+    var lastFocusTriggerMs by remember { mutableLongStateOf(0L) }
+    val focusInFlight = remember { AtomicBoolean(false) }
+
     LaunchedEffect(focusTapOffset) {
         if (focusTapOffset != null) {
             delay(850L)
@@ -257,34 +262,7 @@ fun CaptureScreen(
             .background(Color(0xFF100F16))
     ) {
         if (hasCameraPermission) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (isTabActive) {
-                            Modifier.pointerInput(camera, previewViewRef) {
-                                detectTapGestures { offset ->
-                                    focusTapOffset = offset
-                                    HapticHelper.performTap(context, view, settings.hapticsEnabled)
-                                    runCatching {
-                                        val pv = previewViewRef ?: return@runCatching
-                                        val cam = camera ?: return@runCatching
-                                        val point = pv.meteringPointFactory.createPoint(offset.x, offset.y)
-                                        val action = FocusMeteringAction.Builder(
-                                            point,
-                                            FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
-                                        )
-                                            .setAutoCancelDuration(3, TimeUnit.SECONDS)
-                                            .build()
-                                        cam.cameraControl.startFocusAndMetering(action)
-                                    }
-                                }
-                            }
-                        } else {
-                            Modifier
-                        }
-                    )
-            ) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 CameraPreviewView(
                     isTabActive = isTabActive,
                     onPreviewViewReady = { previewViewRef = it },
@@ -306,6 +284,65 @@ fun CaptureScreen(
                     detections = uiState.liveDetections,
                     modifier = Modifier.fillMaxSize()
                 )
+
+                // Dedicated tap-to-focus overlay above PreviewView (throttled & bounds-checked)
+                if (isTabActive) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(camera, previewViewRef) {
+                                detectTapGestures { offset ->
+                                    if (!offset.x.isFinite() || !offset.y.isFinite()) return@detectTapGestures
+                                    focusTapOffset = offset
+                                    HapticHelper.performTap(context, view, settings.hapticsEnabled)
+
+                                    val now = android.os.SystemClock.elapsedRealtime()
+                                    if (now - lastFocusTriggerMs < 420L) return@detectTapGestures
+                                    if (!focusInFlight.compareAndSet(false, true)) {
+                                        if (now - lastFocusTriggerMs < 2500L) return@detectTapGestures
+                                        focusInFlight.set(true)
+                                    }
+                                    lastFocusTriggerMs = now
+
+                                    val started = runCatching {
+                                        val pv = previewViewRef ?: return@runCatching false
+                                        val cam = camera ?: return@runCatching false
+                                        if (!pv.isAttachedToWindow || pv.width <= 16 || pv.height <= 16) {
+                                            return@runCatching false
+                                        }
+                                        val safeX = offset.x.coerceIn(8f, (pv.width - 8).toFloat())
+                                        val safeY = offset.y.coerceIn(8f, (pv.height - 8).toFloat())
+                                        val point = pv.meteringPointFactory.createPoint(safeX, safeY)
+                                        if (!point.x.isFinite() || !point.y.isFinite()) {
+                                            return@runCatching false
+                                        }
+                                        val action = FocusMeteringAction.Builder(
+                                            point,
+                                            FocusMeteringAction.FLAG_AF
+                                        )
+                                            .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                            .build()
+                                        if (!cam.cameraInfo.isFocusMeteringSupported(action)) {
+                                            return@runCatching false
+                                        }
+                                        val future = cam.cameraControl.startFocusAndMetering(action)
+                                        future.addListener(
+                                            {
+                                                focusInFlight.set(false)
+                                                runCatching { future.get() }
+                                            },
+                                            ContextCompat.getMainExecutor(context)
+                                        )
+                                        true
+                                    }.getOrDefault(false)
+
+                                    if (!started) {
+                                        focusInFlight.set(false)
+                                    }
+                                }
+                            }
+                    )
+                }
 
                 // Tap-to-focus ring feedback
                 val tapPos = focusTapOffset
@@ -1147,47 +1184,19 @@ private fun CapturedResultSheetContent(
             )
         }
 
-        // Object Switcher Chips
+        // Object Switcher Chips (balanced symmetric pill padding)
         if (item.regions.size > 1) {
             Text(
                 text = stringResource(R.string.scene_objects_label),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                itemsIndexed(item.regions) { idx, region ->
-                    val isSelected = idx == selectedRegionIndex
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { onSelectRegion(idx) },
-                        leadingIcon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(region.dominantArgb))
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = region.label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        shape = CircleShape,
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        ),
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("result_region_chip_$idx")
-                    )
-                }
-            }
+            ObjectSelectorChipRow(
+                regions = item.regions,
+                selectedIndex = selectedRegionIndex,
+                tagPrefix = "result_region_chip",
+                onSelectRegion = onSelectRegion
+            )
         }
 
         // Selected Object Header + Rename
