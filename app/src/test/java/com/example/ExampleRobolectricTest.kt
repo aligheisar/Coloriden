@@ -32,7 +32,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class ExampleRobolectricTest {
 
   @get:Rule
@@ -280,7 +280,7 @@ class ExampleRobolectricTest {
     val db = com.example.data.local.ColorIdenDatabase.getInstance(context)
     val repo = com.example.data.repository.PaletteHistoryRepository(context, db.capturedPaletteDao())
     val settings = com.example.data.preferences.SettingsRepository(context)
-    val vm = com.example.ui.capture.CaptureViewModel(repo, settings)
+    val vm = com.example.ui.capture.CaptureViewModel(repo, settings, context)
 
     assertTrue(vm.beginCapturePending())
     assertTrue(vm.uiState.value.isAnalyzing)

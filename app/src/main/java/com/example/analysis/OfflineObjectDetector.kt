@@ -142,6 +142,7 @@ internal object OfflineObjectDetector {
             )
         }
         return regions
+    }
 
     suspend fun analyzeRegionBox(
         sceneBitmap: Bitmap,

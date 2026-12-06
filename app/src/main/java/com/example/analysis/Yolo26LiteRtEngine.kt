@@ -64,6 +64,20 @@ internal data class YoloPrediction(
     val mask: ByteArray? = null
 )
 
+private data class Candidate(
+    val anchor: Int,
+    val classId: Int,
+    val confidence: Float,
+    val modelLeft: Float,
+    val modelTop: Float,
+    val modelRight: Float,
+    val modelBottom: Float,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+)
+
 internal class Yolo26LiteRtEngine(context: Context) : AutoCloseable {
     private val appContext = context.applicationContext
     private val labels = listOf(
@@ -348,19 +362,6 @@ internal class Yolo26LiteRtEngine(context: Context) : AutoCloseable {
             inputBitmap.recycle()
         }
 
-        private data class Candidate(
-            val anchor: Int,
-            val classId: Int,
-            val confidence: Float,
-            val modelLeft: Float,
-            val modelTop: Float,
-            val modelRight: Float,
-            val modelBottom: Float,
-            val left: Float,
-            val top: Float,
-            val right: Float,
-            val bottom: Float
-        )
     }
 
     private companion object {
