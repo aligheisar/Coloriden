@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -68,6 +69,16 @@ class CaptureViewModel(
     @Volatile
     private var lastValidLiveResultMs = 0L
 
+    init {
+        viewModelScope.launch {
+            settingsState.collect { settings ->
+                if (!settings.liveDetectionEnabled) {
+                    _uiState.update { it.copy(liveDetections = emptyList()) }
+                }
+            }
+        }
+    }
+
     fun toggleFlash() {
         _uiState.update { it.copy(isFlashOn = !it.isFlashOn) }
     }
@@ -77,6 +88,8 @@ class CaptureViewModel(
     }
 
     fun canAcceptLiveFrame(): Boolean {
+        if (!settingsState.value.liveDetectionEnabled) return false
+
         val now = SystemClock.elapsedRealtime()
         if (_uiState.value.liveDetections.isNotEmpty() &&
             now - lastValidLiveResultMs > LIVE_DETECTION_STALE_MS
@@ -94,7 +107,8 @@ class CaptureViewModel(
         if (captureInFlight.get() || _uiState.value.isAnalyzing) return false
         if (_uiState.value.capturedResult != null) return false
         if (liveFrameInFlight.get()) return false
-        return now - lastLiveCompletedMs >= 340L
+        val frameIntervalMs = 1000L / settingsState.value.liveDetectionFps
+        return now - lastLiveCompletedMs >= frameIntervalMs
     }
 
     fun beginCapturePending(): Boolean {
@@ -142,11 +156,17 @@ class CaptureViewModel(
                     confidenceThreshold = settingsState.value.sensitivity.confidenceThreshold,
                     maxObjects = maxObjects
                 )
-                if (boxes.isNotEmpty()) {
+                if (boxes.isNotEmpty() && settingsState.value.liveDetectionEnabled) {
                     val now = SystemClock.elapsedRealtime()
                     lastValidLiveResultMs = now
                     val trackedBoxes = liveDetectionTracker.update(boxes, now)
-                    _uiState.update { it.copy(liveDetections = trackedBoxes) }
+                    _uiState.update { state ->
+                        if (settingsState.value.liveDetectionEnabled) {
+                            state.copy(liveDetections = trackedBoxes)
+                        } else {
+                            state
+                        }
+                    }
                 }
             } catch (_: Throwable) {
                 // Ignore transient live detection failures

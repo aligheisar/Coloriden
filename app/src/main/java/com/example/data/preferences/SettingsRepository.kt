@@ -16,6 +16,12 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
     name = "color_iden_settings"
 )
 
+private fun normalizeLiveDetectionFps(fps: Int): Int = when (fps.coerceIn(3, 10)) {
+    in 3..4 -> 3
+    in 5..7 -> 5
+    else -> 10
+}
+
 enum class ThemeMode {
     SYSTEM, LIGHT, DARK
 }
@@ -32,6 +38,9 @@ data class UserSettings(
     val defaultColorFormat: ColorReadoutFormat = ColorReadoutFormat.HEX,
     val swatchCount: Int = 5,
     val maxObjects: Int = 5,
+    val liveDetectionFps: Int = 5,
+    val liveDetectionEnabled: Boolean = true,
+    val detailMaskOverlayEnabled: Boolean = true,
     val sensitivity: DetectionSensitivity = DetectionSensitivity.BALANCED,
     val hapticsEnabled: Boolean = true,
     val showCapturedSheetAfterShutter: Boolean = true
@@ -45,6 +54,9 @@ class SettingsRepository(private val context: Context) {
         val DEFAULT_FORMAT = stringPreferencesKey("default_color_format")
         val SWATCH_COUNT = intPreferencesKey("swatch_count")
         val MAX_OBJECTS = intPreferencesKey("max_objects")
+        val LIVE_DETECTION_FPS = intPreferencesKey("live_detection_fps")
+        val LIVE_DETECTION_ENABLED = booleanPreferencesKey("live_detection_enabled")
+        val DETAIL_MASK_OVERLAY_ENABLED = booleanPreferencesKey("detail_mask_overlay_enabled")
         val SENSITIVITY = stringPreferencesKey("detection_sensitivity")
         val HAPTICS = booleanPreferencesKey("haptics_enabled")
         val SHOW_CAPTURED_SHEET = booleanPreferencesKey("show_captured_sheet_after_shutter")
@@ -61,6 +73,9 @@ class SettingsRepository(private val context: Context) {
                 ?: ColorReadoutFormat.HEX,
             swatchCount = (prefs[Keys.SWATCH_COUNT] ?: 5).coerceIn(4, 6),
             maxObjects = (prefs[Keys.MAX_OBJECTS] ?: 5).coerceIn(1, 5),
+            liveDetectionFps = normalizeLiveDetectionFps(prefs[Keys.LIVE_DETECTION_FPS] ?: 5),
+            liveDetectionEnabled = prefs[Keys.LIVE_DETECTION_ENABLED] ?: true,
+            detailMaskOverlayEnabled = prefs[Keys.DETAIL_MASK_OVERLAY_ENABLED] ?: true,
             sensitivity = prefs[Keys.SENSITIVITY]
                 ?.let { runCatching { DetectionSensitivity.valueOf(it) }.getOrNull() }
                 ?: DetectionSensitivity.BALANCED,
@@ -87,6 +102,18 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMaxObjects(maxObjects: Int) {
         context.settingsDataStore.edit { it[Keys.MAX_OBJECTS] = maxObjects.coerceIn(1, 5) }
+    }
+
+    suspend fun setLiveDetectionFps(fps: Int) {
+        context.settingsDataStore.edit { it[Keys.LIVE_DETECTION_FPS] = normalizeLiveDetectionFps(fps) }
+    }
+
+    suspend fun setLiveDetectionEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.LIVE_DETECTION_ENABLED] = enabled }
+    }
+
+    suspend fun setDetailMaskOverlayEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.DETAIL_MASK_OVERLAY_ENABLED] = enabled }
     }
 
     suspend fun setSensitivity(sensitivity: DetectionSensitivity) {

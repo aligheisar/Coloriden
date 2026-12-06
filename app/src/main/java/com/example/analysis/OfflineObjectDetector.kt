@@ -138,10 +138,52 @@ internal object OfflineObjectDetector {
                 confidencePercent = (detection.confidence * 100f).roundToInt(),
                 swatches = swatches,
                 dominantArgb = dominantArgb,
-                colorFamily = ColorNamingEngine.classifyColorFamily(dominantArgb)
+                colorFamily = ColorNamingEngine.classifyColorFamily(dominantArgb),
+                segmentationMask = mask,
+                segmentationMaskWidth = sceneBitmap.width,
+                segmentationMaskHeight = sceneBitmap.height
             )
         }
         return regions
+    }
+
+    suspend fun attachSegmentationMasks(
+        engine: Yolo26LiteRtEngine,
+        sceneBitmap: Bitmap,
+        regions: List<DetectedRegionItem>,
+        confidenceThreshold: Float = 0.45f
+    ): List<DetectedRegionItem> {
+        if (sceneBitmap.isRecycled || regions.isEmpty()) return regions
+
+        val detections = withContext(Dispatchers.Default) {
+            engine.segment(sceneBitmap, confidenceThreshold, regions.size.coerceIn(1, 5))
+                .filter { it.mask != null }
+                .toMutableList()
+        }
+        if (detections.isEmpty()) return regions
+
+        val sourceWidth = sceneBitmap.width.toFloat()
+        val sourceHeight = sceneBitmap.height.toFloat()
+        return regions.map { region ->
+            val detection = detections.maxByOrNull { candidate ->
+                val left = max(region.left, candidate.left / sourceWidth)
+                val top = max(region.top, candidate.top / sourceHeight)
+                val right = minOf(region.right, candidate.right / sourceWidth)
+                val bottom = minOf(region.bottom, candidate.bottom / sourceHeight)
+                val intersection = max(0f, right - left) * max(0f, bottom - top)
+                val regionArea = (region.right - region.left) * (region.bottom - region.top)
+                val candidateArea = (candidate.right - candidate.left) / sourceWidth *
+                    ((candidate.bottom - candidate.top) / sourceHeight)
+                intersection / (regionArea + candidateArea - intersection).coerceAtLeast(0.0001f)
+            } ?: return@map region
+
+            detections.remove(detection)
+            region.copy(
+                segmentationMask = detection.mask,
+                segmentationMaskWidth = sceneBitmap.width,
+                segmentationMaskHeight = sceneBitmap.height
+            )
+        }
     }
 
     suspend fun analyzeRegionBox(

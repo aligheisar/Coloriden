@@ -87,7 +87,7 @@ fun ColorIdenApp() {
         factory = CaptureViewModel.Factory(repository, settingsRepository, appContext)
     )
     val historyViewModel: HistoryViewModel = viewModel(
-        factory = HistoryViewModel.Factory(repository, settingsRepository)
+        factory = HistoryViewModel.Factory(repository, settingsRepository, appContext)
     )
     val settingsViewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.Factory(settingsRepository, repository)
@@ -225,6 +225,8 @@ fun ColorIdenApp() {
                         item = item,
                         defaultColorFormat = settingsState.settings.defaultColorFormat,
                         hapticsEnabled = hapticsEnabled,
+                        showSegmentationMask = settingsState.settings.detailMaskOverlayEnabled,
+                        onEnsureSegmentationMasks = historyViewModel::ensureSegmentationMasks,
                         onBack = { navController.popBackStack() },
                         onRenameRegion = { regionIndex, newLabel ->
                             item?.let { scene ->

@@ -75,6 +75,18 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setMaxObjects(maxObjects) }
     }
 
+    fun setLiveDetectionFps(fps: Int) {
+        viewModelScope.launch { settingsRepository.setLiveDetectionFps(fps) }
+    }
+
+    fun setLiveDetectionEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setLiveDetectionEnabled(enabled) }
+    }
+
+    fun setDetailMaskOverlayEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setDetailMaskOverlayEnabled(enabled) }
+    }
+
     fun setSensitivity(sensitivity: DetectionSensitivity) {
         viewModelScope.launch { settingsRepository.setSensitivity(sensitivity) }
     }

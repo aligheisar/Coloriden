@@ -3,13 +3,22 @@ package com.example.ui.detail
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.widget.Toast
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -70,10 +79,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -84,6 +101,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
@@ -103,6 +121,7 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private enum class CornerHandle {
@@ -114,6 +133,7 @@ fun PaletteDetailScreen(
     item: CapturedPaletteItem?,
     defaultColorFormat: ColorReadoutFormat,
     hapticsEnabled: Boolean,
+    showSegmentationMask: Boolean = true,
     onBack: () -> Unit,
     onRenameRegion: (regionIndex: Int, newLabel: String) -> Unit,
     onReanalyzeRegion: suspend (
@@ -126,6 +146,7 @@ fun PaletteDetailScreen(
     ) -> DetectedRegionItem?,
     onSaveRegions: (List<DetectedRegionItem>) -> Unit,
     onDelete: () -> Unit,
+    onEnsureSegmentationMasks: (Long, String, List<DetectedRegionItem>) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -163,6 +184,21 @@ fun PaletteDetailScreen(
             )
         }
         return
+    }
+
+    LaunchedEffect(item.id, showSegmentationMask) {
+        if (showSegmentationMask && item.regions.any {
+                it.segmentationMaskPath?.let(::File)?.let { maskFile ->
+                    val inversePath = it.inverseSegmentationMaskPath?.let(::File)
+                    val edgePath = it.segmentationEdgeMaskPath?.let(::File)
+                    maskFile.isFile && maskFile.name.contains("_mask_v5_") &&
+                        inversePath?.isFile == true && inversePath.name.contains("_inverse_mask_v5_") &&
+                        edgePath?.isFile == true && edgePath.name.contains("_edge_mask_v5_")
+                } != true
+            }
+        ) {
+            onEnsureSegmentationMasks(item.id, item.imagePath, item.regions)
+        }
     }
 
     val displayedRegions = if (isEditingBoxes) draftRegions else item.regions
@@ -318,6 +354,7 @@ fun PaletteDetailScreen(
                                 selectedIndex = safeIndex,
                                 isEditingBoxes = isEditingBoxes,
                                 isReanalyzing = isReanalyzing,
+                                showSegmentationMask = showSegmentationMask,
                                 formattedDate = formattedDate,
                                 onSelectRegion = { selectedRegionIndex = it },
                                 onDraftRegionsChange = { draftRegions = it },
@@ -395,6 +432,7 @@ fun PaletteDetailScreen(
                             selectedIndex = safeIndex,
                             isEditingBoxes = isEditingBoxes,
                             isReanalyzing = isReanalyzing,
+                            showSegmentationMask = showSegmentationMask,
                             formattedDate = formattedDate,
                             onSelectRegion = { selectedRegionIndex = it },
                             onDraftRegionsChange = { draftRegions = it },
@@ -520,6 +558,7 @@ private fun HeroSceneAndEditorSection(
     selectedIndex: Int,
     isEditingBoxes: Boolean,
     isReanalyzing: Boolean,
+    showSegmentationMask: Boolean,
     formattedDate: String,
     onSelectRegion: (Int) -> Unit,
     onDraftRegionsChange: (List<DetectedRegionItem>) -> Unit,
@@ -532,6 +571,24 @@ private fun HeroSceneAndEditorSection(
     val activeRegion = regions.getOrNull(selectedIndex)
     val dominant = activeRegion?.swatches?.firstOrNull() ?: item.swatches.firstOrNull()
     val sceneAspectRatio = rememberImageAspectRatio(item.imagePath, fallback = 4f / 3f)
+    val maskPulse by rememberInfiniteTransition(label = "detailMaskPulse").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "activeMaskPulseAlpha"
+    )
+    val shimmerProgress by rememberInfiniteTransition(label = "inactiveMaskShimmer").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2400),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "inactiveMaskShimmerProgress"
+    )
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(
@@ -563,6 +620,105 @@ private fun HeroSceneAndEditorSection(
                     onSelectRegion = onSelectRegion,
                     onUpdateRegions = onDraftRegionsChange,
                     onDragFinished = onBoxDragFinished
+                )
+                } else if (showSegmentationMask && regions.isNotEmpty() && regions.all { region ->
+                    region.segmentationMaskPath?.let(::File)?.let { maskFile ->
+                        val inversePath = region.inverseSegmentationMaskPath?.let(::File)
+                        val edgePath = region.segmentationEdgeMaskPath?.let(::File)
+                        maskFile.isFile && maskFile.name.contains("_mask_v5_") &&
+                            inversePath?.isFile == true && inversePath.name.contains("_inverse_mask_v5_") &&
+                            edgePath?.isFile == true && edgePath.name.contains("_edge_mask_v5_")
+                    } == true
+                }
+            ) {
+                Crossfade(
+                    targetState = selectedIndex,
+                    animationSpec = tween(durationMillis = 260),
+                    label = "detailObjectSelection"
+                ) { animatedSelectedIndex ->
+                    regions.forEachIndexed { index, region ->
+                        if (index != animatedSelectedIndex) {
+                            val maskPath = region.segmentationMaskPath ?: return@forEachIndexed
+                            AsyncImage(
+                                model = File(maskPath),
+                                contentDescription = null,
+                                contentScale = ContentScale.FillBounds,
+                                alpha = 0.21f + maskPulse * 0.12f,
+                                modifier = Modifier.fillMaxSize().blur(6.dp)
+                            )
+                            val edgePath = region.segmentationEdgeMaskPath ?: return@forEachIndexed
+                            val edgeBitmap = remember(edgePath) {
+                                BitmapFactory.decodeFile(edgePath)?.asImageBitmap()
+                            }
+                            if (edgeBitmap != null) {
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .blur(7.dp)
+                                        .graphicsLayer { alpha = 0.28f + maskPulse * 0.16f }
+                                ) {
+                                    val shimmerColors = List(48) { stop ->
+                                        val position = stop.toFloat() / 48
+                                        val distance = kotlin.math.abs(
+                                            ((position - shimmerProgress + 1f) % 1f) - 0.5f
+                                        ) * 2f
+                                        Color.White.copy(
+                                            alpha = 0.06f + (1f - distance).coerceIn(0f, 1f) * 0.56f
+                                        )
+                                    }
+                                    drawContext.canvas.saveLayer(Rect(Offset.Zero, size), Paint())
+                                    drawRect(
+                                        brush = Brush.sweepGradient(
+                                            shimmerColors,
+                                            Offset(size.width / 2f, size.height / 2f)
+                                        )
+                                    )
+                                    drawImage(
+                                        image = edgeBitmap,
+                                        dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                    drawContext.canvas.restore()
+                                }
+                            }
+                        }
+                    }
+                    val inverseMaskPath = regions[animatedSelectedIndex].inverseSegmentationMaskPath
+                    if (inverseMaskPath != null) {
+                        AsyncImage(
+                            model = File(inverseMaskPath),
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            alpha = 0.24f + maskPulse * 0.24f,
+                            modifier = Modifier.fillMaxSize().blur(5.dp)
+                        )
+                    }
+                    regions[animatedSelectedIndex].segmentationEdgeMaskPath?.let { edgePath ->
+                        AsyncImage(
+                            model = File(edgePath),
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            alpha = 0.18f,
+                            modifier = Modifier.fillMaxSize().blur(8.dp)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(regions) {
+                            detectTapGestures { tap ->
+                                val normalizedX = tap.x / size.width
+                                val normalizedY = tap.y / size.height
+                                val tappedRegion = regions.indices.reversed().firstOrNull { index ->
+                                    val region = regions[index]
+                                    normalizedX in region.left..region.right &&
+                                        normalizedY in region.top..region.bottom
+                                }
+                                if (tappedRegion != null) onSelectRegion(tappedRegion)
+                            }
+                        }
+                        .testTag("segmentation_mask_selection_overlay")
                 )
             } else {
                 ObjectBoxesOverlay(
