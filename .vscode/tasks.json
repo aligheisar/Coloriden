@@ -9,8 +9,13 @@
         "-avd",
         "ColorIden_API_31",
         "-gpu",
-        "swiftshader_indirect"
+        "swiftshader"
       ],
+      "options": {
+        "env": {
+          "QT_QPA_PLATFORM": "xcb"
+        }
+      },
       "isBackground": true,
       "problemMatcher": {
         "owner": "android-emulator",
