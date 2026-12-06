@@ -83,6 +83,42 @@
       "dependsOn": "Android: Install debug APK",
       "dependsOrder": "sequence",
       "problemMatcher": []
+    },
+    {
+      "label": "Android: Install debug APK on phone",
+      "type": "shell",
+      "command": "adb",
+      "args": [
+        "-d",
+        "install",
+        "-r",
+        "${workspaceFolder}/app/build/outputs/apk/debug/app-debug.apk"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "dependsOn": "Android: Build debug APK",
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      "label": "Android: Launch app on phone",
+      "type": "shell",
+      "command": "adb",
+      "args": [
+        "-d",
+        "shell",
+        "am",
+        "start",
+        "-n",
+        "com.aligheisar.coloriden/com.example.MainActivity"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "dependsOn": "Android: Install debug APK on phone",
+      "dependsOrder": "sequence",
+      "problemMatcher": []
     }
   ]
 }
