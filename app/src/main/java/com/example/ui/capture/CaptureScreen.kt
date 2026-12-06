@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.util.Log
 import android.view.ViewGroup
 import android.widget.Toast
@@ -19,13 +20,11 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
-import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -62,6 +61,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,7 +71,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
@@ -81,6 +81,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -98,7 +100,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -213,10 +214,6 @@ fun CaptureScreen(
         }
     }
 
-    LaunchedEffect(settings.liveDetectionEnabled) {
-        viewModel.onLiveDetectionSettingChanged(settings.liveDetectionEnabled)
-    }
-
     var previewWidth by remember { mutableIntStateOf(0) }
     var previewHeight by remember { mutableIntStateOf(0) }
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
@@ -268,7 +265,6 @@ fun CaptureScreen(
             Box(modifier = Modifier.fillMaxSize()) {
                 CameraPreviewView(
                     isTabActive = isTabActive,
-                    liveDetectionEnabled = settings.liveDetectionEnabled,
                     onPreviewViewReady = { previewViewRef = it },
                     onPreviewSizeChanged = { w, h ->
                         previewWidth = w
@@ -277,25 +273,17 @@ fun CaptureScreen(
                     onImageCaptureReady = { imageCapture = it },
                     onCameraReady = { camera = it },
                     canAcceptFrame = { isTabActive && viewModel.canAcceptLiveFrame() },
-                    onLiveImageProxy = { imageProxy, isFrontCamera ->
-                        viewModel.onLiveImageProxy(
-                            context = context.applicationContext,
-                            imageProxy = imageProxy,
-                            previewWidth = previewWidth,
-                            previewHeight = previewHeight,
-                            isFrontCamera = isFrontCamera
-                        )
+                    onAnalysisFrame = { bitmap ->
+                        viewModel.onLiveSceneFrame(bitmap, previewWidth, previewHeight)
                     },
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Live Multi-Object Bounding Rectangles with smooth temporal animation & confidence
-                if (settings.liveDetectionEnabled) {
-                    LiveObjectBoxesOverlay(
-                        detections = uiState.liveDetections,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                // Live Multi-Object Bounding Rectangles ONLY (no center rectangle)
+                LiveObjectBoxesOverlay(
+                    detections = uiState.liveDetections,
+                    modifier = Modifier.fillMaxSize()
+                )
 
                 // Dedicated tap-to-focus overlay above PreviewView (throttled & bounds-checked)
                 if (isTabActive) {
@@ -492,77 +480,11 @@ fun CaptureScreen(
                     }
                 }
 
-                // Live Object Count, Live-Off Badge, or Slow-Hardware Advisory
-                if (!settings.liveDetectionEnabled) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xFF171520).copy(alpha = 0.78f),
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                            .testTag("live_off_badge")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.capture_live_off_badge),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.88f),
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                        )
-                    }
-                } else {
-                    LiveSceneStatusBanner(
-                        detections = uiState.liveDetections,
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    )
-
-                    AnimatedVisibility(
-                        visible = uiState.showSlowLiveHint,
-                        enter = fadeIn() + scaleIn(initialScale = 0.94f),
-                        exit = fadeOut() + scaleOut(targetScale = 0.94f),
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color(0xFF281D1A).copy(alpha = 0.9f),
-                            modifier = Modifier
-                                .border(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.error.copy(alpha = 0.55f),
-                                    CircleShape
-                                )
-                                .testTag("slow_live_hint_banner")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.capture_live_slow_tip),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    modifier = Modifier
-                                        .clickable {
-                                            HapticHelper.performTap(context, view, settings.hapticsEnabled)
-                                            viewModel.disableLiveDetectionFromBanner()
-                                        }
-                                        .padding(vertical = 4.dp)
-                                )
-                                IconButton(
-                                    onClick = { viewModel.dismissSlowLiveHint() },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = stringResource(R.string.action_cancel),
-                                        tint = Color.White.copy(alpha = 0.8f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                // Live Object Count & Dominant Color Dots Pill
+                LiveSceneStatusBanner(
+                    detections = uiState.liveDetections,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
             }
 
             // Bottom Shutter Controls (above floating 3-tab nav bar)
@@ -575,14 +497,10 @@ fun CaptureScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                val hintText = if (!settings.liveDetectionEnabled) {
-                    stringResource(R.string.capture_hint_live_disabled)
-                } else {
-                    when (uiState.liveDetections.size) {
-                        0 -> stringResource(R.string.capture_hint_scanning)
-                        1 -> stringResource(R.string.capture_hint_detected_single)
-                        else -> stringResource(R.string.capture_hint_detected_multi, uiState.liveDetections.size)
-                    }
+                val hintText = when (uiState.liveDetections.size) {
+                    0 -> stringResource(R.string.capture_hint_scanning)
+                    1 -> stringResource(R.string.capture_hint_detected_single)
+                    else -> stringResource(R.string.capture_hint_detected_multi, uiState.liveDetections.size)
                 }
                 Text(
                     text = hintText,
@@ -619,7 +537,6 @@ fun CaptureScreen(
                                                 maxDimension = 1280
                                             )
                                             viewModel.analyzeAndSaveCameraCapture(
-                                                context = context,
                                                 uprightBitmap = bitmap,
                                                 previewWidth = previewWidth,
                                                 previewHeight = previewHeight
@@ -781,13 +698,12 @@ private fun FocusRingIndicator(offset: Offset) {
 @Composable
 private fun CameraPreviewView(
     isTabActive: Boolean,
-    liveDetectionEnabled: Boolean,
     onPreviewViewReady: (PreviewView?) -> Unit,
     onPreviewSizeChanged: (Int, Int) -> Unit,
     onImageCaptureReady: (ImageCapture?) -> Unit,
     onCameraReady: (Camera?) -> Unit,
     canAcceptFrame: () -> Boolean,
-    onLiveImageProxy: (ImageProxy, Boolean) -> Unit,
+    onAnalysisFrame: (Bitmap) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -795,13 +711,10 @@ private fun CameraPreviewView(
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val isDisposed = remember { AtomicBoolean(false) }
     var boundCameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
-    var isFrontCamera by remember { mutableStateOf(false) }
 
-    val latestCanAcceptFrame by rememberUpdatedState(canAcceptFrame)
-    val latestIsTabActive by rememberUpdatedState(isTabActive)
-    val latestLiveEnabled by rememberUpdatedState(liveDetectionEnabled)
-    val latestOnLiveImageProxy by rememberUpdatedState(onLiveImageProxy)
-    val latestIsFrontCamera by rememberUpdatedState(isFrontCamera)
+    val latestCanAcceptFrame by androidx.compose.runtime.rememberUpdatedState(canAcceptFrame)
+    val latestIsTabActive by androidx.compose.runtime.rememberUpdatedState(isTabActive)
+    val latestOnAnalysisFrame by androidx.compose.runtime.rememberUpdatedState(onAnalysisFrame)
 
     DisposableEffect(Unit) {
         isDisposed.set(false)
@@ -834,19 +747,10 @@ private fun CameraPreviewView(
                     val cameraProvider = cameraProviderFuture.get()
                     boundCameraProvider = cameraProvider
 
-                    // Keep native sensor 4:3 aspect ratio aligned across Preview, Capture, and Analysis
-                    val previewResolution = ResolutionSelector.Builder()
-                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-                        .build()
-                    val preview = Preview.Builder()
-                        .setResolutionSelector(previewResolution)
-                        .build()
-                        .also {
-                            it.surfaceProvider = previewView.surfaceProvider
-                        }
-
+                    val preview = Preview.Builder().build().also {
+                        it.surfaceProvider = previewView.surfaceProvider
+                    }
                     val captureResolution = ResolutionSelector.Builder()
-                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                         .setResolutionStrategy(
                             ResolutionStrategy(
                                 android.util.Size(1280, 960),
@@ -858,9 +762,7 @@ private fun CameraPreviewView(
                         .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                         .setResolutionSelector(captureResolution)
                         .build()
-
                     val analysisResolution = ResolutionSelector.Builder()
-                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                         .setResolutionStrategy(
                             ResolutionStrategy(
                                 android.util.Size(640, 480),
@@ -877,10 +779,13 @@ private fun CameraPreviewView(
                                 try {
                                     if (!isDisposed.get() &&
                                         latestIsTabActive &&
-                                        latestLiveEnabled &&
                                         latestCanAcceptFrame()
                                     ) {
-                                        latestOnLiveImageProxy(imageProxy, latestIsFrontCamera)
+                                        val upright = ImageCropper.imageProxyToUprightBitmap(
+                                            imageProxy = imageProxy,
+                                            maxDimension = 480
+                                        )
+                                        latestOnAnalysisFrame(upright)
                                     }
                                 } catch (_: Throwable) {
                                     // Skip frame cleanly
@@ -899,7 +804,6 @@ private fun CameraPreviewView(
                             capture,
                             analysis
                         )
-                        isFrontCamera = cam.cameraInfo.lensFacing == CameraSelector.LENS_FACING_FRONT
                         onImageCaptureReady(capture)
                         onCameraReady(cam)
                     }
@@ -925,28 +829,39 @@ private fun LiveObjectBoxesOverlay(
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
-        val boxAnimSpec = remember { tween<Float>(durationMillis = 110, easing = FastOutSlowInEasing) }
 
-        detections.forEach { box ->
-            key(box.trackingId) {
+        detections.forEachIndexed { idx, box ->
+            key("${box.trackingId}_$idx") {
                 val animLeft by animateFloatAsState(
                     targetValue = box.left,
-                    animationSpec = boxAnimSpec,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
                     label = "liveL"
                 )
                 val animTop by animateFloatAsState(
                     targetValue = box.top,
-                    animationSpec = boxAnimSpec,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
                     label = "liveT"
                 )
                 val animRight by animateFloatAsState(
                     targetValue = box.right,
-                    animationSpec = boxAnimSpec,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
                     label = "liveR"
                 )
                 val animBottom by animateFloatAsState(
                     targetValue = box.bottom,
-                    animationSpec = boxAnimSpec,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
                     label = "liveB"
                 )
 
@@ -959,11 +874,6 @@ private fun LiveObjectBoxesOverlay(
                     ((animBottom - animTop).coerceAtLeast(0.06f) * heightPx).toDp()
                 }
                 val boxColor = Color(box.dominantArgb)
-                val badgeText = if (box.confidence > 0f) {
-                    "${box.label} ${(box.confidence * 100f).roundToInt()}%"
-                } else {
-                    box.label
-                }
 
                 Box(
                     modifier = Modifier
@@ -1019,7 +929,7 @@ private fun LiveObjectBoxesOverlay(
                                     .background(boxColor)
                             )
                             Text(
-                                text = badgeText,
+                                text = box.label,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
                                 maxLines = 1,

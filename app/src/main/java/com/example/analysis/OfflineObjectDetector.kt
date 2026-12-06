@@ -1,20 +1,19 @@
 package com.example.analysis
 
-import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.RectF
-import android.util.Log
-import androidx.camera.core.ImageProxy
+import android.graphics.Rect
 import com.example.data.model.DetectedRegionItem
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.withContext
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.objects.DetectedObject
+import com.google.mlkit.vision.objects.ObjectDetection
+import com.google.mlkit.vision.objects.defaults.ObjectDetectorOptions
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.UUID
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.roundToInt
-
-private const val TAG = "OfflineObjectDetector"
+import kotlin.coroutines.resume
+import kotlin.math.max
 
 data class LiveDetectionBox(
     val trackingId: Int,
@@ -23,306 +22,140 @@ data class LiveDetectionBox(
     val right: Float,
     val bottom: Float,
     val label: String,
-    val confidence: Float = 0f,
     val dominantArgb: Int
 )
 
-data class LiveDetectionFrameResult(
-    val boxes: List<LiveDetectionBox>,
-    val inferenceMs: Long,
-    val averageInferenceMs: Float
-)
-
-/**
- * Coordinates offline object detection and post-capture segmentation:
- * - Live camera stream: EfficientDet-Lite0 INT8 (320x320 aspect-ratio-preserving letterbox) + LiveObjectTracker
- * - Post-capture: EfficientDet-Lite0 INT8 detection + MediaPipe MagicTouch segmentation per object + mask-aware palette extraction
- */
 object OfflineObjectDetector {
 
-    private val liveExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "ColorIden-LiveDet").apply { isDaemon = true }
-    }
-    private val liveDispatcher: CoroutineDispatcher = liveExecutor.asCoroutineDispatcher()
-
-    private val captureExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "ColorIden-PostCap").apply { isDaemon = true }
-    }
-    private val captureDispatcher: CoroutineDispatcher = captureExecutor.asCoroutineDispatcher()
-
-    private var liveDetector: EfficientDetLite0Detector? = null
-    private var liveDetectorInitFailed = false
-
-    private var captureDetector: EfficientDetLite0Detector? = null
-    private var captureDetectorInitFailed = false
-
-    private var postCaptureSegmenter: PostCaptureSegmenter? = null
-    private var segmenterInitFailed = false
-
-    private val liveTracker = LiveObjectTracker()
-    private val liveRgbBuffer = ByteArray(LetterboxPreprocessor.MODEL_INPUT_SIZE * LetterboxPreprocessor.MODEL_INPUT_SIZE * 3)
-    private val captureRgbBuffer = ByteArray(LetterboxPreprocessor.MODEL_INPUT_SIZE * LetterboxPreprocessor.MODEL_INPUT_SIZE * 3)
-
-    private val liveProcessingLock = AtomicBoolean(false)
-
-    fun resetLiveTracking() {
-        liveTracker.reset()
+    private val streamDetector by lazy {
+        val options = ObjectDetectorOptions.Builder()
+            .setDetectorMode(ObjectDetectorOptions.STREAM_MODE)
+            .enableMultipleObjects()
+            .enableClassification()
+            .build()
+        ObjectDetection.getClient(options)
     }
 
-    /**
-     * Releases the live EfficientDet-Lite0 model & buffers on the dedicated live executor thread
-     * when the user disables live detection or leaves the Capture screen.
-     */
-    fun releaseLiveDetectorAsync() {
-        liveTracker.reset()
-        liveExecutor.execute {
-            runCatching { liveDetector?.close() }
-            liveDetector = null
-        }
+    private val singleImageDetector by lazy {
+        val options = ObjectDetectorOptions.Builder()
+            .setDetectorMode(ObjectDetectorOptions.SINGLE_IMAGE_MODE)
+            .enableMultipleObjects()
+            .enableClassification()
+            .build()
+        ObjectDetection.getClient(options)
     }
 
-    fun releaseAll() {
-        liveTracker.reset()
-        liveExecutor.execute {
-            runCatching { liveDetector?.close() }
-            liveDetector = null
-        }
-        captureExecutor.execute {
-            runCatching { captureDetector?.close() }
-            captureDetector = null
-            runCatching { postCaptureSegmenter?.close() }
-            postCaptureSegmenter = null
-        }
-    }
-
-    /**
-     * Step 1 (runs on CameraX analysisExecutor): acquires non-overlapping lock and extracts a 320x320
-     * letterboxed RGB ByteArray directly from ImageProxy planes without allocating Bitmaps.
-     * Caller MUST close ImageProxy immediately after this returns!
-     */
-    fun tryAcquireAndPrepareLiveFrame(imageProxy: ImageProxy): LetterboxTransform? {
-        if (!liveProcessingLock.compareAndSet(false, true)) {
-            return null
-        }
-        return try {
-            LetterboxPreprocessor.fillLetterboxedRgbFromImageProxy(
-                imageProxy = imageProxy,
-                outRgbBytes = liveRgbBuffer,
-                targetSize = LetterboxPreprocessor.MODEL_INPUT_SIZE
-            )
-        } catch (t: Throwable) {
-            liveProcessingLock.set(false)
-            Log.w(TAG, "Failed to prepare live frame: ${t.message}")
-            null
-        }
-    }
-
-    /**
-     * Step 2 (runs asynchronously on single-thread liveDispatcher): executes EfficientDet-Lite0 INT8,
-     * maps detections back to preview coordinates, updates temporal LiveObjectTracker, and releases lock.
-     */
-    suspend fun runPreparedLiveInference(
-        context: Context,
-        transform: LetterboxTransform,
+    suspend fun detectLiveBoxes(
+        uprightBitmap: Bitmap,
         previewWidth: Int,
         previewHeight: Int,
-        maxObjects: Int,
-        scoreThreshold: Float,
-        isFrontCamera: Boolean = false
-    ): LiveDetectionFrameResult? {
-        return try {
-            withContext(liveDispatcher) {
-                val detector = getOrCreateLiveDetector(context)
-                if (detector == null) {
-                    return@withContext LiveDetectionFrameResult(emptyList(), 0L, 0f)
+        maxObjects: Int = 5
+    ): List<LiveDetectionBox> {
+        if (uprightBitmap.isRecycled || uprightBitmap.width < 4 || uprightBitmap.height < 4) {
+            return emptyList()
+        }
+        val detected = runDetector(streamDetector, uprightBitmap)
+        if (detected.isEmpty() || uprightBitmap.isRecycled) return emptyList()
+
+        val srcW = uprightBitmap.width.coerceAtLeast(1)
+        val srcH = uprightBitmap.height.coerceAtLeast(1)
+        val usePreviewMapping = previewWidth > 0 && previewHeight > 0
+        val scale = if (usePreviewMapping) {
+            max(previewWidth.toFloat() / srcW, previewHeight.toFloat() / srcH)
+        } else {
+            1f
+        }
+        val offsetX = if (usePreviewMapping) (srcW * scale - previewWidth) / 2f else 0f
+        val offsetY = if (usePreviewMapping) (srcH * scale - previewHeight) / 2f else 0f
+        val targetW = if (usePreviewMapping) previewWidth.toFloat() else srcW.toFloat()
+        val targetH = if (usePreviewMapping) previewHeight.toFloat() else srcH.toFloat()
+
+        return detected
+            .take(maxObjects.coerceIn(1, 5))
+            .mapIndexedNotNull { idx, obj ->
+                val b = obj.boundingBox
+                val normL = ((b.left * scale - offsetX) / targetW).coerceIn(0f, 1f)
+                val normT = ((b.top * scale - offsetY) / targetH).coerceIn(0f, 1f)
+                val normR = ((b.right * scale - offsetX) / targetW).coerceIn(0f, 1f)
+                val normB = ((b.bottom * scale - offsetY) / targetH).coerceIn(0f, 1f)
+                if (normR - normL < 0.05f || normB - normT < 0.05f) {
+                    return@mapIndexedNotNull null
                 }
-                val rawDetections = detector.detectFromLetterboxedRgb(
-                    rgbBytes = liveRgbBuffer,
-                    transform = transform,
-                    scoreThreshold = scoreThreshold,
-                    maxResults = maxObjects
-                )
-                val mapped = rawDetections.mapNotNull { det ->
-                    val previewRect = LetterboxPreprocessor.mapFrameToPreviewNorm(
-                        frameRect = RectF(det.left, det.top, det.right, det.bottom),
-                        srcWidth = transform.sourceWidth,
-                        srcHeight = transform.sourceHeight,
-                        previewWidth = previewWidth,
-                        previewHeight = previewHeight,
-                        isFrontCamera = isFrontCamera
-                    )
-                    if (previewRect.width() < 0.04f || previewRect.height() < 0.04f) {
-                        null
-                    } else {
-                        RawLiveDetection(
-                            left = previewRect.left,
-                            top = previewRect.top,
-                            right = previewRect.right,
-                            bottom = previewRect.bottom,
-                            label = det.label,
-                            confidence = det.confidence,
-                            dominantArgb = det.dominantArgb
-                        )
-                    }
-                }
-                val tracked = liveTracker.update(
-                    detections = mapped,
-                    maxObjects = maxObjects
-                )
-                LiveDetectionFrameResult(
-                    boxes = tracked,
-                    inferenceMs = detector.lastInferenceMs,
-                    averageInferenceMs = detector.averageInferenceMs
+
+                val cx = b.centerX().coerceIn(0, srcW - 1)
+                val cy = b.centerY().coerceIn(0, srcH - 1)
+                val sampleColor = sampleRegionAverageColor(uprightBitmap, b, cx, cy)
+                val rawLabel = obj.labels.firstOrNull()?.text?.takeIf { it.isNotBlank() }
+                    ?: "Object ${idx + 1}"
+
+                LiveDetectionBox(
+                    trackingId = obj.trackingId ?: idx,
+                    left = normL,
+                    top = normT,
+                    right = normR,
+                    bottom = normB,
+                    label = rawLabel,
+                    dominantArgb = sampleColor
                 )
             }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Live inference failed: ${t.message}")
-            null
-        } finally {
-            liveProcessingLock.set(false)
-        }
     }
 
-    /**
-     * Post-capture object detection + individual per-object segmentation + mask-aware palette extraction.
-     * Runs entirely on [captureDispatcher] (single background thread) after the user captures or picks a photo.
-     */
     suspend fun analyzeSceneObjects(
-        context: Context,
         sceneBitmap: Bitmap,
         maxObjects: Int = 5,
         swatchCount: Int = 5,
         confidenceThreshold: Float = 0.45f
-    ): List<DetectedRegionItem> {
+    ): List<DetectedRegionItem> = coroutineScope {
         if (sceneBitmap.isRecycled || sceneBitmap.width < 4 || sceneBitmap.height < 4) {
-            return emptyList()
+            return@coroutineScope emptyList()
         }
+        val detected = runDetector(singleImageDetector, sceneBitmap)
+        val srcW = sceneBitmap.width.coerceAtLeast(1).toFloat()
+        val srcH = sceneBitmap.height.coerceAtLeast(1).toFloat()
 
-        val detections = withContext(captureDispatcher) {
-            val detector = getOrCreateCaptureDetector(context)
-            if (detector == null) {
-                emptyList()
-            } else {
-                val transform = LetterboxPreprocessor.letterboxBitmapToRgbBytes(
-                    bitmap = sceneBitmap,
-                    outRgbBytes = captureRgbBuffer,
-                    targetSize = LetterboxPreprocessor.MODEL_INPUT_SIZE
-                )
-                detector.detectFromLetterboxedRgb(
-                    rgbBytes = captureRgbBuffer,
-                    transform = transform,
-                    scoreThreshold = confidenceThreshold.coerceIn(0.28f, 0.72f),
-                    maxResults = maxObjects.coerceIn(1, 5)
-                )
+        val rawRegions = detected
+            .mapNotNull { obj ->
+                val b = obj.boundingBox
+                val l = (b.left / srcW).coerceIn(0f, 0.95f)
+                val t = (b.top / srcH).coerceIn(0f, 0.95f)
+                val r = (b.right / srcW).coerceIn(0.05f, 1f)
+                val bot = (b.bottom / srcH).coerceIn(0.05f, 1f)
+                if (r - l < 0.06f || bot - t < 0.06f) {
+                    null
+                } else {
+                    val coarse = obj.labels.firstOrNull()?.text ?: "Object"
+                    Triple(floatArrayOf(l, t, r, bot), coarse, (r - l) * (bot - t))
+                }
             }
-        }
+            .sortedByDescending { it.third }
+            .take(maxObjects.coerceIn(1, 5))
 
-        val initialRegions = if (detections.isEmpty()) {
+        val finalBoxes = if (rawRegions.isEmpty()) {
             listOf(
-                DetectedRegionItem(
-                    regionId = UUID.randomUUID().toString().take(8) + "_0",
-                    left = 0.14f,
-                    top = 0.16f,
-                    right = 0.86f,
-                    bottom = 0.84f,
-                    label = "Scene Subject",
-                    confidencePercent = 0
-                )
+                Triple(floatArrayOf(0.14f, 0.16f, 0.86f, 0.84f), "Scene Subject", 0.5f)
             )
         } else {
-            detections.mapIndexed { index, det ->
-                DetectedRegionItem(
-                    regionId = UUID.randomUUID().toString().take(8) + "_$index",
-                    left = det.left.coerceIn(0f, 0.94f),
-                    top = det.top.coerceIn(0f, 0.94f),
-                    right = det.right.coerceIn(0.06f, 1f),
-                    bottom = det.bottom.coerceIn(0.06f, 1f),
-                    label = det.label,
-                    confidencePercent = (det.confidence * 100f).roundToInt().coerceIn(0, 100),
-                    dominantArgb = det.dominantArgb
-                )
-            }
+            rawRegions
         }
 
-        // Post-capture per-object segmentation via MediaPipe MagicTouch (Apache 2.0)
-        val masksByRegionId = withContext(captureDispatcher) {
-            runCatching {
-                getOrCreateSegmenter(context)?.segmentRegions(
-                    context = context,
+        finalBoxes.mapIndexed { index, (coords, coarseLabel, _) ->
+            async {
+                analyzeRegionBox(
                     sceneBitmap = sceneBitmap,
-                    regions = initialRegions
+                    regionId = UUID.randomUUID().toString().take(8) + "_$index",
+                    left = coords[0],
+                    top = coords[1],
+                    right = coords[2],
+                    bottom = coords[3],
+                    swatchCount = swatchCount,
+                    confidenceThreshold = confidenceThreshold,
+                    fallbackLabel = coarseLabel.ifBlank { "Object ${index + 1}" }
                 )
-            }.getOrNull().orEmpty()
-        }
-
-        return initialRegions.map { region ->
-            val maskResult = masksByRegionId[region.regionId]
-            val cropped = ImageCropper.cropNormalizedRect(
-                sceneBitmap,
-                region.left,
-                region.top,
-                region.right,
-                region.bottom
-            )
-            try {
-                // Enrich label via ML Kit ImageLabeler when EfficientDet fell back to generic "Scene Subject"
-                val identified = if (region.confidencePercent == 0) {
-                    OfflineObjectIdentifier.identify(
-                        croppedBitmap = cropped,
-                        confidenceThreshold = confidenceThreshold,
-                        fallbackLabel = region.label
-                    )
-                } else {
-                    val tags = runCatching {
-                        OfflineObjectIdentifier.identify(
-                            croppedBitmap = cropped,
-                            confidenceThreshold = confidenceThreshold,
-                            fallbackLabel = region.label
-                        ).secondaryLabels.filter { !it.equals(region.label, ignoreCase = true) }
-                    }.getOrDefault(emptyList())
-                    IdentifiedObjectResult(
-                        primaryLabel = region.label,
-                        confidencePercent = region.confidencePercent,
-                        secondaryLabels = tags
-                    )
-                }
-
-                val swatches = CenterColorExtractor.extractPaletteFromMask(
-                    bitmap = cropped,
-                    alphaMask = maskResult?.alphaMask,
-                    maskGridSize = maskResult?.gridSize ?: 0,
-                    maxColors = swatchCount
-                )
-                val dominantArgb = swatches.firstOrNull()?.argb ?: region.dominantArgb
-                val family = ColorNamingEngine.classifyColorFamily(dominantArgb)
-                val maskPath = if (maskResult != null) {
-                    PostCaptureSegmenter.saveMaskPng(
-                        context = context.applicationContext,
-                        regionId = region.regionId,
-                        maskResult = maskResult,
-                        accentArgb = dominantArgb
-                    )
-                } else {
-                    null
-                }
-
-                region.copy(
-                    label = identified.primaryLabel,
-                    secondaryLabels = identified.secondaryLabels,
-                    confidencePercent = identified.confidencePercent,
-                    swatches = swatches,
-                    dominantArgb = dominantArgb,
-                    colorFamily = family,
-                    maskPath = maskPath
-                )
-            } finally {
-                runCatching { cropped.recycle() }
             }
-        }
+        }.awaitAll()
     }
 
     suspend fun analyzeRegionBox(
-        context: Context? = null,
         sceneBitmap: Bitmap,
         regionId: String,
         left: Float,
@@ -333,22 +166,6 @@ object OfflineObjectDetector {
         confidenceThreshold: Float = 0.45f,
         fallbackLabel: String = "Selected Object"
     ): DetectedRegionItem {
-        val maskResult = if (context != null) {
-            withContext(captureDispatcher) {
-                runCatching {
-                    getOrCreateSegmenter(context)?.segmentSingleRegion(
-                        sceneBitmap = sceneBitmap,
-                        left = left,
-                        top = top,
-                        right = right,
-                        bottom = bottom
-                    )
-                }.getOrNull()
-            }
-        } else {
-            null
-        }
-
         val cropped = ImageCropper.cropNormalizedRect(sceneBitmap, left, top, right, bottom)
         return try {
             val identified = OfflineObjectIdentifier.identify(
@@ -356,24 +173,9 @@ object OfflineObjectDetector {
                 confidenceThreshold = confidenceThreshold,
                 fallbackLabel = fallbackLabel
             )
-            val swatches = CenterColorExtractor.extractPaletteFromMask(
-                bitmap = cropped,
-                alphaMask = maskResult?.alphaMask,
-                maskGridSize = maskResult?.gridSize ?: 0,
-                maxColors = swatchCount
-            )
+            val swatches = CenterColorExtractor.extractPalette(cropped, maxColors = swatchCount)
             val dominantArgb = swatches.firstOrNull()?.argb ?: 0xFF2B59FF.toInt()
             val family = ColorNamingEngine.classifyColorFamily(dominantArgb)
-            val maskPath = if (context != null && maskResult != null) {
-                PostCaptureSegmenter.saveMaskPng(
-                    context = context.applicationContext,
-                    regionId = regionId,
-                    maskResult = maskResult,
-                    accentArgb = dominantArgb
-                )
-            } else {
-                null
-            }
 
             DetectedRegionItem(
                 regionId = regionId,
@@ -386,53 +188,54 @@ object OfflineObjectDetector {
                 confidencePercent = identified.confidencePercent,
                 swatches = swatches,
                 dominantArgb = dominantArgb,
-                colorFamily = family,
-                maskPath = maskPath
+                colorFamily = family
             )
         } finally {
             runCatching { cropped.recycle() }
         }
     }
 
-    private fun getOrCreateLiveDetector(context: Context): EfficientDetLite0Detector? {
-        liveDetector?.let { return it }
-        if (liveDetectorInitFailed) return null
-        return try {
-            EfficientDetLite0Detector.create(context, evaluateGpu = false).also {
-                liveDetector = it
+    private suspend fun runDetector(
+        detector: com.google.mlkit.vision.objects.ObjectDetector,
+        bitmap: Bitmap
+    ): List<DetectedObject> = suspendCancellableCoroutine { continuation ->
+        val input = InputImage.fromBitmap(bitmap, 0)
+        detector.process(input)
+            .addOnSuccessListener { results ->
+                if (continuation.isActive) continuation.resume(results)
             }
-        } catch (t: Throwable) {
-            liveDetectorInitFailed = true
-            Log.e(TAG, "Unable to initialize live EfficientDet-Lite0 detector", t)
-            null
-        }
+            .addOnFailureListener {
+                if (continuation.isActive) continuation.resume(emptyList())
+            }
     }
 
-    private fun getOrCreateCaptureDetector(context: Context): EfficientDetLite0Detector? {
-        captureDetector?.let { return it }
-        if (captureDetectorInitFailed) return null
-        return try {
-            EfficientDetLite0Detector.create(context, evaluateGpu = false).also {
-                captureDetector = it
-            }
-        } catch (t: Throwable) {
-            captureDetectorInitFailed = true
-            Log.e(TAG, "Unable to initialize capture EfficientDet-Lite0 detector", t)
-            null
+    private fun sampleRegionAverageColor(
+        bitmap: Bitmap,
+        rect: Rect,
+        centerX: Int,
+        centerY: Int
+    ): Int {
+        val w = bitmap.width
+        val h = bitmap.height
+        val points = listOf(
+            centerX to centerY,
+            (rect.left + rect.width() / 3).coerceIn(0, w - 1) to (rect.top + rect.height() / 3).coerceIn(0, h - 1),
+            (rect.right - rect.width() / 3).coerceIn(0, w - 1) to (rect.bottom - rect.height() / 3).coerceIn(0, h - 1)
+        )
+        var rSum = 0
+        var gSum = 0
+        var bSum = 0
+        for ((px, py) in points) {
+            val pixel = bitmap.getPixel(px, py)
+            rSum += android.graphics.Color.red(pixel)
+            gSum += android.graphics.Color.green(pixel)
+            bSum += android.graphics.Color.blue(pixel)
         }
-    }
-
-    private fun getOrCreateSegmenter(context: Context): PostCaptureSegmenter? {
-        postCaptureSegmenter?.let { return it }
-        if (segmenterInitFailed) return null
-        return try {
-            PostCaptureSegmenter.create(context).also {
-                postCaptureSegmenter = it
-            }
-        } catch (t: Throwable) {
-            segmenterInitFailed = true
-            Log.e(TAG, "Unable to initialize post-capture MagicTouch segmenter", t)
-            null
-        }
+        val count = points.size.coerceAtLeast(1)
+        return android.graphics.Color.rgb(
+            rSum / count,
+            gSum / count,
+            bSum / count
+        )
     }
 }

@@ -44,7 +44,6 @@ palette = "1.0.0"
 mlkitImageLabeling = "17.0.9"
 mlkitObjectDetection = "17.0.2"
 kotlinxSerializationJson = "1.8.0"
-litert = "2.3.0"
 
 
 [libraries]
@@ -103,8 +102,6 @@ androidx-palette = { group = "androidx.palette", name = "palette", version.ref =
 mlkit-image-labeling = { group = "com.google.mlkit", name = "image-labeling", version.ref = "mlkitImageLabeling" }
 mlkit-vision-objects = { group = "com.google.mlkit", name = "object-detection", version.ref = "mlkitObjectDetection" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
-litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
-litert-gpu = { group = "com.google.ai.edge.litert", name = "litert-gpu", version.ref = "litert" }
 
 
 [plugins]

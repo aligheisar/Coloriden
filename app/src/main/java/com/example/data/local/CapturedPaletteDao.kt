@@ -44,9 +44,6 @@ interface CapturedPaletteDao {
         colorFamily: String
     )
 
-    @Query("SELECT * FROM captured_palettes WHERE id = :id LIMIT 1")
-    suspend fun getById(id: Long): CapturedPaletteEntity?
-
     @Query("SELECT imagePath FROM captured_palettes WHERE id = :id")
     suspend fun getImagePathById(id: Long): String?
 

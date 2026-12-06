@@ -1,6 +1,5 @@
 package com.example.ui.history
 
-import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -166,7 +165,6 @@ class HistoryViewModel(
     }
 
     suspend fun reanalyzeRegionFromFile(
-        context: Context,
         imagePath: String,
         regionId: String,
         left: Float,
@@ -179,7 +177,6 @@ class HistoryViewModel(
         try {
             val settings = settingsState.value
             OfflineObjectDetector.analyzeRegionBox(
-                context = context.applicationContext,
                 sceneBitmap = bitmap,
                 regionId = regionId,
                 left = left,

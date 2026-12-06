@@ -14,6 +14,5 @@ data class DetectedRegionItem(
     val confidencePercent: Int = 0,
     val swatches: List<ColorSwatchItem> = emptyList(),
     val dominantArgb: Int = 0xFF2B59FF.toInt(),
-    val colorFamily: String = "NEUTRAL",
-    val maskPath: String? = null
+    val colorFamily: String = "NEUTRAL"
 )

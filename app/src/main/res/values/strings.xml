@@ -9,11 +9,8 @@
     <!-- Capture Screen -->
     <string name="capture_title">Color Iden</string>
     <string name="capture_hint_scanning">Point at objects to detect palettes</string>
-    <string name="capture_hint_live_disabled">Live detection off · Tap shutter to scan</string>
     <string name="capture_hint_detected_single">1 object detected · Tap shutter</string>
     <string name="capture_hint_detected_multi">%1$d objects detected · Tap shutter</string>
-    <string name="capture_live_off_badge">Live detection off</string>
-    <string name="capture_live_slow_tip">Live detection feels slow on this device. Disable it</string>
     <string name="capture_button_cd">Capture scene objects and extract color palettes</string>
     <string name="flash_toggle_cd">Toggle camera flash</string>
     <string name="gallery_pick_cd">Pick image from gallery</string>
@@ -95,9 +92,6 @@
     <string name="settings_dynamic_color_title">Material You colors</string>
     <string name="settings_dynamic_color_desc">Match system wallpaper accent colors (Android 12+)</string>
     <string name="settings_section_detection">Object Detection</string>
-    <string name="settings_live_detection_title">Live camera detection</string>
-    <string name="settings_live_detection_desc">Detect and label objects continuously in the camera preview (EfficientDet-Lite0)</string>
-    <string name="settings_live_detection_low_resource_desc">Off by default on limited hardware (%1$s). Capture still detects and segments objects.</string>
     <string name="settings_max_objects_title">Max objects per scene</string>
     <string name="settings_max_objects_value">%1$d objects</string>
     <string name="settings_sensitivity_title">Label sensitivity</string>

@@ -67,7 +67,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -76,14 +75,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.analysis.ColorNamingEngine
 import com.example.data.model.ColorSwatchItem
 import com.example.data.model.DetectedRegionItem
 import com.example.ui.theme.AsymmetricCardShape
 import com.example.ui.theme.MonoFontFamily
-import java.io.File
 import kotlin.math.roundToInt
 
 enum class ColorReadoutFormat {
@@ -296,23 +293,11 @@ fun ObjectBoxesOverlay(
                     .clickable { onSelectRegion(idx) }
                     .testTag("scene_object_box_$idx")
             ) {
-                if (isSelected && !region.maskPath.isNullOrBlank()) {
-                    AsyncImage(
-                        model = File(region.maskPath),
-                        contentDescription = null,
-                        contentScale = ContentScale.FillBounds,
-                        alpha = 0.34f,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(14.dp))
-                    )
-                }
-
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cornerPx = 14.dp.toPx()
                     if (isSelected) {
                         drawRoundRect(
-                            color = accentColor.copy(alpha = 0.12f),
+                            color = accentColor.copy(alpha = 0.14f),
                             cornerRadius = CornerRadius(cornerPx, cornerPx)
                         )
                         drawRoundRect(

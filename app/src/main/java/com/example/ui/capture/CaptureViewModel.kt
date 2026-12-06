@@ -3,13 +3,10 @@ package com.example.ui.capture
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.SystemClock
-import androidx.camera.core.ImageProxy
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.analysis.ImageCropper
-import com.example.analysis.LetterboxTransform
 import com.example.analysis.LiveDetectionBox
 import com.example.analysis.OfflineObjectDetector
 import com.example.analysis.PerceptualSimilarityEngine
@@ -31,8 +28,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 data class CaptureUiState(
     val isFlashOn: Boolean = false,
     val liveDetections: List<LiveDetectionBox> = emptyList(),
-    val liveInferenceMs: Long = 0L,
-    val showSlowLiveHint: Boolean = false,
     val isAnalyzing: Boolean = false,
     val capturedResult: CapturedPaletteItem? = null,
     val selectedRegionIndex: Int = 0,
@@ -42,7 +37,7 @@ data class CaptureUiState(
 
 class CaptureViewModel(
     private val repository: PaletteHistoryRepository,
-    private val settingsRepository: SettingsRepository
+    settingsRepository: SettingsRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CaptureUiState())
@@ -61,12 +56,6 @@ class CaptureViewModel(
     @Volatile
     private var lastLiveCompletedMs = 0L
 
-    @Volatile
-    private var slowFrameStreak = 0
-
-    @Volatile
-    private var slowHintDismissed = false
-
     fun toggleFlash() {
         _uiState.update { it.copy(isFlashOn = !it.isFlashOn) }
     }
@@ -75,41 +64,11 @@ class CaptureViewModel(
         _uiState.update { it.copy(selectedRegionIndex = index) }
     }
 
-    fun onLiveDetectionSettingChanged(enabled: Boolean) {
-        if (!enabled) {
-            slowFrameStreak = 0
-            OfflineObjectDetector.releaseLiveDetectorAsync()
-            _uiState.update {
-                it.copy(
-                    liveDetections = emptyList(),
-                    liveInferenceMs = 0L,
-                    showSlowLiveHint = false
-                )
-            }
-        } else {
-            OfflineObjectDetector.resetLiveTracking()
-        }
-    }
-
-    fun disableLiveDetectionFromBanner() {
-        slowHintDismissed = true
-        onLiveDetectionSettingChanged(false)
-        viewModelScope.launch {
-            settingsRepository.setLiveDetectionEnabled(false)
-        }
-    }
-
-    fun dismissSlowLiveHint() {
-        slowHintDismissed = true
-        _uiState.update { it.copy(showSlowLiveHint = false) }
-    }
-
     fun canAcceptLiveFrame(): Boolean {
-        if (!settingsState.value.liveDetectionEnabled) return false
         if (captureInFlight.get() || _uiState.value.isAnalyzing) return false
         if (_uiState.value.capturedResult != null) return false
         if (liveFrameInFlight.get()) return false
-        return SystemClock.elapsedRealtime() - lastLiveCompletedMs >= MIN_LIVE_INTERVAL_MS
+        return System.currentTimeMillis() - lastLiveCompletedMs >= 340L
     }
 
     fun beginCapturePending(): Boolean {
@@ -128,67 +87,46 @@ class CaptureViewModel(
         }
     }
 
-    /**
-     * Called on CameraX ImageAnalysis background executor.
-     * Prepares the 320x320 letterboxed RGB buffer synchronously before caller closes ImageProxy,
-     * then dispatches EfficientDet-Lite0 inference asynchronously on OfflineObjectDetector's live thread.
-     */
-    fun onLiveImageProxy(
-        context: Context,
-        imageProxy: ImageProxy,
+    fun onLiveSceneFrame(
+        uprightBitmap: Bitmap,
         previewWidth: Int,
-        previewHeight: Int,
-        isFrontCamera: Boolean = false
+        previewHeight: Int
     ) {
-        if (!canAcceptLiveFrame()) return
-        if (!liveFrameInFlight.compareAndSet(false, true)) return
-
-        val transform: LetterboxTransform? = OfflineObjectDetector.tryAcquireAndPrepareLiveFrame(imageProxy)
-        if (transform == null) {
-            liveFrameInFlight.set(false)
+        if (uprightBitmap.isRecycled || !canAcceptLiveFrame() || !liveFrameInFlight.compareAndSet(false, true)) {
+            runCatching { if (!uprightBitmap.isRecycled) uprightBitmap.recycle() }
             return
         }
+        val maxObjects = settingsState.value.maxObjects
 
-        val currentSettings = settingsState.value
-        val appContext = context.applicationContext
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.Default) {
+            var workingBitmap: Bitmap? = null
             try {
-                val result = OfflineObjectDetector.runPreparedLiveInference(
-                    context = appContext,
-                    transform = transform,
+                if (uprightBitmap.isRecycled) return@launch
+                val scaled = ImageCropper.scaleDownMax(uprightBitmap, maxDimension = 480)
+                if (scaled !== uprightBitmap) {
+                    runCatching { uprightBitmap.recycle() }
+                }
+                workingBitmap = scaled
+
+                val boxes = OfflineObjectDetector.detectLiveBoxes(
+                    uprightBitmap = scaled,
                     previewWidth = previewWidth,
                     previewHeight = previewHeight,
-                    maxObjects = currentSettings.maxObjects,
-                    scoreThreshold = currentSettings.sensitivity.confidenceThreshold,
-                    isFrontCamera = isFrontCamera
+                    maxObjects = maxObjects
                 )
-                if (result != null && settingsState.value.liveDetectionEnabled) {
-                    if (result.averageInferenceMs > SLOW_INFERENCE_THRESHOLD_MS) {
-                        slowFrameStreak += 1
-                    } else {
-                        slowFrameStreak = 0
-                    }
-                    val shouldSuggestDisable = !slowHintDismissed &&
-                        slowFrameStreak >= SLOW_STREAK_LIMIT &&
-                        settingsState.value.liveDetectionEnabled
-
-                    _uiState.update {
-                        it.copy(
-                            liveDetections = result.boxes,
-                            liveInferenceMs = result.inferenceMs,
-                            showSlowLiveHint = shouldSuggestDisable
-                        )
-                    }
-                }
+                _uiState.update { it.copy(liveDetections = boxes) }
+            } catch (_: Throwable) {
+                // Ignore transient live detection failures
             } finally {
-                lastLiveCompletedMs = SystemClock.elapsedRealtime()
+                lastLiveCompletedMs = System.currentTimeMillis()
                 liveFrameInFlight.set(false)
+                runCatching { if (workingBitmap?.isRecycled == false) workingBitmap?.recycle() }
+                runCatching { if (!uprightBitmap.isRecycled) uprightBitmap.recycle() }
             }
         }
     }
 
     fun analyzeAndSaveCameraCapture(
-        context: Context,
         uprightBitmap: Bitmap,
         previewWidth: Int,
         previewHeight: Int
@@ -198,7 +136,6 @@ class CaptureViewModel(
             return
         }
         captureInFlight.set(true)
-        val appContext = context.applicationContext
         val currentSettings = settingsState.value
         viewModelScope.launch {
             _uiState.update { it.copy(isAnalyzing = true, errorMessage = null) }
@@ -219,7 +156,6 @@ class CaptureViewModel(
                     scaled
                 }
                 processFullSceneBitmap(
-                    context = appContext,
                     sceneBitmap = sceneBitmap,
                     settings = currentSettings,
                     showSheet = currentSettings.showCapturedSheetAfterShutter
@@ -240,13 +176,12 @@ class CaptureViewModel(
 
     fun analyzeAndSavePickedPhoto(context: Context, uri: Uri) {
         if (!captureInFlight.compareAndSet(false, true)) return
-        val appContext = context.applicationContext
         val currentSettings = settingsState.value
         viewModelScope.launch {
             _uiState.update { it.copy(isAnalyzing = true, errorMessage = null) }
             try {
                 val decoded = withContext(Dispatchers.IO) {
-                    ImageCropper.decodeBitmapFromUri(appContext, uri, maxDimension = 1280)
+                    ImageCropper.decodeBitmapFromUri(context.applicationContext, uri, maxDimension = 1280)
                 }
                 if (decoded == null) {
                     _uiState.update {
@@ -255,7 +190,6 @@ class CaptureViewModel(
                     return@launch
                 }
                 processFullSceneBitmap(
-                    context = appContext,
                     sceneBitmap = decoded,
                     settings = currentSettings,
                     showSheet = true
@@ -274,14 +208,12 @@ class CaptureViewModel(
     }
 
     private suspend fun processFullSceneBitmap(
-        context: Context,
         sceneBitmap: Bitmap,
         settings: UserSettings,
         showSheet: Boolean
     ) {
         try {
             val regions = OfflineObjectDetector.analyzeSceneObjects(
-                context = context,
                 sceneBitmap = sceneBitmap,
                 maxObjects = settings.maxObjects,
                 swatchCount = settings.swatchCount,
@@ -368,11 +300,6 @@ class CaptureViewModel(
         _uiState.update { it.copy(errorMessage = null) }
     }
 
-    override fun onCleared() {
-        super.onCleared()
-        OfflineObjectDetector.releaseLiveDetectorAsync()
-    }
-
     class Factory(
         private val repository: PaletteHistoryRepository,
         private val settingsRepository: SettingsRepository
@@ -381,12 +308,5 @@ class CaptureViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return CaptureViewModel(repository, settingsRepository) as T
         }
-    }
-
-    companion object {
-        // ~8.7 FPS max target (5-10 FPS sweet spot), non-overlapping
-        private const val MIN_LIVE_INTERVAL_MS = 115L
-        private const val SLOW_INFERENCE_THRESHOLD_MS = 320f
-        private const val SLOW_STREAK_LIMIT = 6
     }
 }

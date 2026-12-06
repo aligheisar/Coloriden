@@ -16,66 +16,6 @@ object CenterColorExtractor {
         val population: Int
     )
 
-    suspend fun extractPaletteFromMask(
-        bitmap: Bitmap,
-        alphaMask: ByteArray?,
-        maskGridSize: Int,
-        maxColors: Int = 5
-    ): List<ColorSwatchItem> = withContext(Dispatchers.Default) {
-        if (alphaMask == null || maskGridSize <= 0 || alphaMask.size < maskGridSize * maskGridSize) {
-            return@withContext extractPalette(bitmap, maxColors)
-        }
-        val fgBitmap = buildForegroundOnlyBitmap(bitmap, alphaMask, maskGridSize)
-        if (fgBitmap == null) {
-            return@withContext extractPalette(bitmap, maxColors)
-        }
-        try {
-            extractPalette(fgBitmap, maxColors)
-        } finally {
-            runCatching { if (fgBitmap !== bitmap && !fgBitmap.isRecycled) fgBitmap.recycle() }
-        }
-    }
-
-    private fun buildForegroundOnlyBitmap(
-        source: Bitmap,
-        alphaMask: ByteArray,
-        grid: Int
-    ): Bitmap? {
-        if (source.isRecycled || source.width < 4 || source.height < 4) return null
-        val sampleSide = 96
-        val scaled = Bitmap.createScaledBitmap(source, sampleSide, sampleSide, true)
-        return try {
-            val srcPixels = IntArray(sampleSide * sampleSide)
-            scaled.getPixels(srcPixels, 0, sampleSide, 0, 0, sampleSide, sampleSide)
-
-            val fgPixels = IntArray(sampleSide * sampleSide)
-            var fgCount = 0
-            for (y in 0 until sampleSide) {
-                val my = (y * grid / sampleSide).coerceIn(0, grid - 1)
-                val maskRow = my * grid
-                val pxRow = y * sampleSide
-                for (x in 0 until sampleSide) {
-                    val mx = (x * grid / sampleSide).coerceIn(0, grid - 1)
-                    val alpha = alphaMask[maskRow + mx].toInt() and 0xFF
-                    if (alpha >= 110) {
-                        fgPixels[fgCount++] = srcPixels[pxRow + x] or (0xFF shl 24)
-                    }
-                }
-            }
-
-            if (fgCount < (sampleSide * sampleSide * 0.04f).toInt().coerceAtLeast(24)) {
-                null
-            } else {
-                // Pack foreground pixels tightly so AndroidX Palette only clusters object colors
-                val packed = IntArray(fgCount)
-                System.arraycopy(fgPixels, 0, packed, 0, fgCount)
-                Bitmap.createBitmap(packed, fgCount, 1, Bitmap.Config.ARGB_8888)
-            }
-        } finally {
-            runCatching { if (scaled !== source && !scaled.isRecycled) scaled.recycle() }
-        }
-    }
-
     suspend fun extractPalette(bitmap: Bitmap, maxColors: Int = 5): List<ColorSwatchItem> =
         withContext(Dispatchers.Default) {
             val scaled = scaleForAnalysis(bitmap, maxDim = 200)
