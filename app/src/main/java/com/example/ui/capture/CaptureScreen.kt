@@ -263,21 +263,24 @@ fun CaptureScreen(
     ) {
         if (hasCameraPermission) {
             Box(modifier = Modifier.fillMaxSize()) {
-                CameraPreviewView(
-                    isTabActive = isTabActive,
-                    onPreviewViewReady = { previewViewRef = it },
-                    onPreviewSizeChanged = { w, h ->
-                        previewWidth = w
-                        previewHeight = h
-                    },
-                    onImageCaptureReady = { imageCapture = it },
-                    onCameraReady = { camera = it },
-                    canAcceptFrame = { isTabActive && viewModel.canAcceptLiveFrame() },
-                    onAnalysisFrame = { bitmap ->
-                        viewModel.onLiveSceneFrame(bitmap, previewWidth, previewHeight)
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                if (isTabActive) {
+                    CameraPreviewView(
+                        isTabActive = true,
+                        onPreviewViewReady = { previewViewRef = it },
+                        onPreviewSizeChanged = { w, h ->
+                            previewWidth = w
+                            previewHeight = h
+                        },
+                        onImageCaptureReady = { imageCapture = it },
+                        onCameraReady = { camera = it },
+                        onCameraError = viewModel::reportCameraError,
+                        canAcceptFrame = { viewModel.canAcceptLiveFrame() },
+                        onAnalysisFrame = { bitmap ->
+                            viewModel.onLiveSceneFrame(bitmap, previewWidth, previewHeight)
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
 
                 // Live Multi-Object Bounding Rectangles ONLY (no center rectangle)
                 LiveObjectBoxesOverlay(
@@ -702,6 +705,7 @@ private fun CameraPreviewView(
     onPreviewSizeChanged: (Int, Int) -> Unit,
     onImageCaptureReady: (ImageCapture?) -> Unit,
     onCameraReady: (Camera?) -> Unit,
+    onCameraError: (String) -> Unit,
     canAcceptFrame: () -> Boolean,
     onAnalysisFrame: (Bitmap) -> Unit,
     modifier: Modifier = Modifier
@@ -809,6 +813,7 @@ private fun CameraPreviewView(
                     }
                 }.onFailure { err ->
                     Log.e(TAG, "Failed to bind CameraX use cases", err)
+                    onCameraError("Unable to start the camera. Check permission and try again.")
                 }
             }, ContextCompat.getMainExecutor(context))
 
@@ -830,8 +835,8 @@ private fun LiveObjectBoxesOverlay(
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
 
-        detections.forEachIndexed { idx, box ->
-            key("${box.trackingId}_$idx") {
+        detections.forEach { box ->
+            key(box.trackingId) {
                 val animLeft by animateFloatAsState(
                     targetValue = box.left,
                     animationSpec = spring(
@@ -929,7 +934,11 @@ private fun LiveObjectBoxesOverlay(
                                     .background(boxColor)
                             )
                             Text(
-                                text = box.label,
+                                text = if (box.confidencePercent > 0) {
+                                    "${box.label} ${box.confidencePercent}%"
+                                } else {
+                                    box.label
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
                                 maxLines = 1,

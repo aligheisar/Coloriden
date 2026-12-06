@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.suspendCoroutine
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
@@ -43,11 +43,10 @@ object OfflineObjectIdentifier {
         confidenceThreshold: Float = 0.45f,
         fallbackLabel: String = "Captured Object"
     ): IdentifiedObjectResult =
-        suspendCancellableCoroutine { continuation ->
+        suspendCoroutine { continuation ->
             val inputImage = InputImage.fromBitmap(croppedBitmap, 0)
             labeler.process(inputImage)
                 .addOnSuccessListener { labels ->
-                    if (!continuation.isActive) return@addOnSuccessListener
                     val sorted = labels
                         .filter { it.confidence >= confidenceThreshold }
                         .sortedByDescending { it.confidence }
@@ -79,7 +78,6 @@ object OfflineObjectIdentifier {
                     }
                 }
                 .addOnFailureListener {
-                    if (!continuation.isActive) return@addOnFailureListener
                     continuation.resume(
                         IdentifiedObjectResult(
                             primaryLabel = fallbackLabel,
