@@ -13,6 +13,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.analysis.CenterColorExtractor
 import com.example.analysis.ColorNamingEngine
 import com.example.analysis.DeviceCapabilityChecker
+import com.example.analysis.EfficientDetLite0Detector
 import com.example.analysis.ImageCropper
 import com.example.analysis.LetterboxPreprocessor
 import com.example.analysis.LiveObjectTracker
@@ -342,6 +343,44 @@ class ExampleRobolectricTest {
     val labels = context.assets.open("coco_labels.txt").bufferedReader().readLines()
     assertTrue(labels.size >= 80)
     assertTrue(PostCaptureSegmenter.evaluation.selectedModel.contains("MagicTouch"))
+  }
+
+  @Test
+  fun `efficientdet anchor decode and NMS map raw scores and box deltas accurately`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val labels = context.assets.open("coco_labels.txt").bufferedReader().readLines()
+
+    val scores = FloatArray(EfficientDetLite0Detector.ANCHOR_COUNT * EfficientDetLite0Detector.NUM_CLASSES)
+    val rawBoxes = FloatArray(EfficientDetLite0Detector.ANCHOR_COUNT * 4)
+
+    // Pick a mid-level anchor near the center of the 320x320 letterboxed frame (grid=5, cell (2,2))
+    // Offset = 40*40*9 + 20*20*9 + 10*10*9 + (2*5 + 2)*9 = 14400 + 3600 + 900 + 108 = 19008
+    val anchorA = 19008
+    scores[anchorA * EfficientDetLite0Detector.NUM_CLASSES + 46] = 0.88f // "cup"
+    // Overlapping duplicate anchor with slightly lower confidence should be suppressed by NMS
+    val anchorDup = 19009
+    scores[anchorDup * EfficientDetLite0Detector.NUM_CLASSES + 46] = 0.72f
+    // Separate distant anchor (top-left of 10x10 grid)
+    val anchorB = 14400 + 3600
+    scores[anchorB * EfficientDetLite0Detector.NUM_CLASSES + 62] = 0.81f // "couch"
+
+    val transform = LetterboxPreprocessor.computeTransform(640, 480, 320)
+    val results = EfficientDetLite0Detector.decodeRawOutputs(
+      scores = scores,
+      rawBoxes = rawBoxes,
+      labels = labels,
+      rgbBytes = null,
+      transform = transform,
+      scoreThreshold = 0.45f,
+      maxResults = 5
+    )
+
+    assertEquals(2, results.size)
+    assertEquals("Cup", results[0].label)
+    assertEquals(0.88f, results[0].confidence, 1e-4f)
+    assertEquals("Couch", results[1].label)
+    assertTrue(results[0].left in 0.1f..0.6f)
+    assertTrue(results[0].right in 0.4f..0.9f)
   }
 
   private fun sampleScene(

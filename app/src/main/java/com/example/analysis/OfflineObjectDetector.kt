@@ -199,22 +199,26 @@ object OfflineObjectDetector {
         }
 
         val detections = withContext(captureDispatcher) {
-            val detector = getOrCreateCaptureDetector(context)
-            if (detector == null) {
-                emptyList()
-            } else {
-                val transform = LetterboxPreprocessor.letterboxBitmapToRgbBytes(
-                    bitmap = sceneBitmap,
-                    outRgbBytes = captureRgbBuffer,
-                    targetSize = LetterboxPreprocessor.MODEL_INPUT_SIZE
-                )
-                detector.detectFromLetterboxedRgb(
-                    rgbBytes = captureRgbBuffer,
-                    transform = transform,
-                    scoreThreshold = confidenceThreshold.coerceIn(0.28f, 0.72f),
-                    maxResults = maxObjects.coerceIn(1, 5)
-                )
-            }
+            runCatching {
+                val detector = getOrCreateCaptureDetector(context)
+                if (detector == null) {
+                    emptyList()
+                } else {
+                    val transform = LetterboxPreprocessor.letterboxBitmapToRgbBytes(
+                        bitmap = sceneBitmap,
+                        outRgbBytes = captureRgbBuffer,
+                        targetSize = LetterboxPreprocessor.MODEL_INPUT_SIZE
+                    )
+                    detector.detectFromLetterboxedRgb(
+                        rgbBytes = captureRgbBuffer,
+                        transform = transform,
+                        scoreThreshold = confidenceThreshold.coerceIn(0.28f, 0.72f),
+                        maxResults = maxObjects.coerceIn(1, 5)
+                    )
+                }
+            }.onFailure { err ->
+                Log.e(TAG, "Post-capture EfficientDet-Lite0 detection failed, falling back to scene subject", err)
+            }.getOrDefault(emptyList())
         }
 
         val initialRegions = if (detections.isEmpty()) {
