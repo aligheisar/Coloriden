@@ -8,9 +8,12 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
 }
 
+// Write all module build output to the top-level build directory instead of app/build.
+layout.buildDirectory.set(rootProject.layout.buildDirectory)
+
 android {
   namespace = "com.example"
-  compileSdk { version = release(36) { minorApiLevel = 1 } }
+  compileSdk = 36
 
   defaultConfig {
     applicationId = "com.aligheisar.coloriden"
@@ -68,6 +71,9 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+  androidResources {
+    noCompress += "tflite"
+  }
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -115,8 +121,8 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.serialization.json)
+  implementation(libs.litert)
   implementation(libs.mlkit.image.labeling)
-  implementation(libs.mlkit.vision.objects)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)

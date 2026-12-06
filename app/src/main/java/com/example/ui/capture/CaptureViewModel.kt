@@ -3,13 +3,16 @@ package com.example.ui.capture
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.analysis.ImageCropper
 import com.example.analysis.LiveDetectionBox
+import com.example.analysis.LiveDetectionTracker
 import com.example.analysis.OfflineObjectDetector
 import com.example.analysis.PerceptualSimilarityEngine
+import com.example.analysis.Yolo26LiteRtEngine
 import com.example.data.model.CapturedPaletteItem
 import com.example.data.preferences.SettingsRepository
 import com.example.data.preferences.UserSettings
@@ -19,11 +22,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+
+private const val LIVE_DETECTION_STALE_MS = 1400L
 
 data class CaptureUiState(
     val isFlashOn: Boolean = false,
@@ -37,8 +43,12 @@ data class CaptureUiState(
 
 class CaptureViewModel(
     private val repository: PaletteHistoryRepository,
-    settingsRepository: SettingsRepository
+    settingsRepository: SettingsRepository,
+    appContext: Context
 ) : ViewModel() {
+
+    private val yoloEngine = Yolo26LiteRtEngine(appContext)
+    private val liveDetectionTracker = LiveDetectionTracker()
 
     private val _uiState = MutableStateFlow(CaptureUiState())
     val uiState: StateFlow<CaptureUiState> = _uiState.asStateFlow()
@@ -56,6 +66,19 @@ class CaptureViewModel(
     @Volatile
     private var lastLiveCompletedMs = 0L
 
+    @Volatile
+    private var lastValidLiveResultMs = 0L
+
+    init {
+        viewModelScope.launch {
+            settingsState.collect { settings ->
+                if (!settings.liveDetectionEnabled) {
+                    _uiState.update { it.copy(liveDetections = emptyList()) }
+                }
+            }
+        }
+    }
+
     fun toggleFlash() {
         _uiState.update { it.copy(isFlashOn = !it.isFlashOn) }
     }
@@ -65,10 +88,27 @@ class CaptureViewModel(
     }
 
     fun canAcceptLiveFrame(): Boolean {
+        if (!settingsState.value.liveDetectionEnabled) return false
+
+        val now = SystemClock.elapsedRealtime()
+        if (_uiState.value.liveDetections.isNotEmpty() &&
+            now - lastValidLiveResultMs > LIVE_DETECTION_STALE_MS
+        ) {
+            _uiState.update { state ->
+                if (state.liveDetections.isNotEmpty() &&
+                    now - lastValidLiveResultMs > LIVE_DETECTION_STALE_MS
+                ) {
+                    state.copy(liveDetections = emptyList())
+                } else {
+                    state
+                }
+            }
+        }
         if (captureInFlight.get() || _uiState.value.isAnalyzing) return false
         if (_uiState.value.capturedResult != null) return false
         if (liveFrameInFlight.get()) return false
-        return System.currentTimeMillis() - lastLiveCompletedMs >= 340L
+        val frameIntervalMs = 1000L / settingsState.value.liveDetectionFps
+        return now - lastLiveCompletedMs >= frameIntervalMs
     }
 
     fun beginCapturePending(): Boolean {
@@ -109,16 +149,29 @@ class CaptureViewModel(
                 workingBitmap = scaled
 
                 val boxes = OfflineObjectDetector.detectLiveBoxes(
+                    engine = yoloEngine,
                     uprightBitmap = scaled,
                     previewWidth = previewWidth,
                     previewHeight = previewHeight,
+                    confidenceThreshold = settingsState.value.sensitivity.confidenceThreshold,
                     maxObjects = maxObjects
                 )
-                _uiState.update { it.copy(liveDetections = boxes) }
+                if (boxes.isNotEmpty() && settingsState.value.liveDetectionEnabled) {
+                    val now = SystemClock.elapsedRealtime()
+                    lastValidLiveResultMs = now
+                    val trackedBoxes = liveDetectionTracker.update(boxes, now)
+                    _uiState.update { state ->
+                        if (settingsState.value.liveDetectionEnabled) {
+                            state.copy(liveDetections = trackedBoxes)
+                        } else {
+                            state
+                        }
+                    }
+                }
             } catch (_: Throwable) {
                 // Ignore transient live detection failures
             } finally {
-                lastLiveCompletedMs = System.currentTimeMillis()
+                lastLiveCompletedMs = SystemClock.elapsedRealtime()
                 liveFrameInFlight.set(false)
                 runCatching { if (workingBitmap?.isRecycled == false) workingBitmap?.recycle() }
                 runCatching { if (!uprightBitmap.isRecycled) uprightBitmap.recycle() }
@@ -214,6 +267,7 @@ class CaptureViewModel(
     ) {
         try {
             val regions = OfflineObjectDetector.analyzeSceneObjects(
+                engine = yoloEngine,
                 sceneBitmap = sceneBitmap,
                 maxObjects = settings.maxObjects,
                 swatchCount = settings.swatchCount,
@@ -300,13 +354,23 @@ class CaptureViewModel(
         _uiState.update { it.copy(errorMessage = null) }
     }
 
+    fun reportCameraError(message: String) {
+        _uiState.update { it.copy(errorMessage = message) }
+    }
+
+    override fun onCleared() {
+        yoloEngine.close()
+        super.onCleared()
+    }
+
     class Factory(
         private val repository: PaletteHistoryRepository,
-        private val settingsRepository: SettingsRepository
+        private val settingsRepository: SettingsRepository,
+        private val appContext: Context
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return CaptureViewModel(repository, settingsRepository) as T
+            return CaptureViewModel(repository, settingsRepository, appContext) as T
         }
     }
 }

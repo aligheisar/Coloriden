@@ -3,17 +3,11 @@ package com.example.analysis
 import android.graphics.Bitmap
 import android.graphics.Rect
 import com.example.data.model.DetectedRegionItem
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.objects.DetectedObject
-import com.google.mlkit.vision.objects.ObjectDetection
-import com.google.mlkit.vision.objects.defaults.ObjectDetectorOptions
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.UUID
-import kotlin.coroutines.resume
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 data class LiveDetectionBox(
     val trackingId: Int,
@@ -22,39 +16,24 @@ data class LiveDetectionBox(
     val right: Float,
     val bottom: Float,
     val label: String,
+    val confidencePercent: Int,
     val dominantArgb: Int
 )
 
-object OfflineObjectDetector {
+internal object OfflineObjectDetector {
 
-    private val streamDetector by lazy {
-        val options = ObjectDetectorOptions.Builder()
-            .setDetectorMode(ObjectDetectorOptions.STREAM_MODE)
-            .enableMultipleObjects()
-            .enableClassification()
-            .build()
-        ObjectDetection.getClient(options)
-    }
-
-    private val singleImageDetector by lazy {
-        val options = ObjectDetectorOptions.Builder()
-            .setDetectorMode(ObjectDetectorOptions.SINGLE_IMAGE_MODE)
-            .enableMultipleObjects()
-            .enableClassification()
-            .build()
-        ObjectDetection.getClient(options)
-    }
-
-    suspend fun detectLiveBoxes(
+    fun detectLiveBoxes(
+        engine: Yolo26LiteRtEngine,
         uprightBitmap: Bitmap,
         previewWidth: Int,
         previewHeight: Int,
+        confidenceThreshold: Float = 0.35f,
         maxObjects: Int = 5
     ): List<LiveDetectionBox> {
         if (uprightBitmap.isRecycled || uprightBitmap.width < 4 || uprightBitmap.height < 4) {
             return emptyList()
         }
-        val detected = runDetector(streamDetector, uprightBitmap)
+        val detected = engine.detect(uprightBitmap, confidenceThreshold, maxObjects)
         if (detected.isEmpty() || uprightBitmap.isRecycled) return emptyList()
 
         val srcW = uprightBitmap.width.coerceAtLeast(1)
@@ -72,87 +51,139 @@ object OfflineObjectDetector {
 
         return detected
             .take(maxObjects.coerceIn(1, 5))
-            .mapIndexedNotNull { idx, obj ->
-                val b = obj.boundingBox
-                val normL = ((b.left * scale - offsetX) / targetW).coerceIn(0f, 1f)
-                val normT = ((b.top * scale - offsetY) / targetH).coerceIn(0f, 1f)
-                val normR = ((b.right * scale - offsetX) / targetW).coerceIn(0f, 1f)
-                val normB = ((b.bottom * scale - offsetY) / targetH).coerceIn(0f, 1f)
+            .mapIndexedNotNull { idx, detection ->
+                val normL = ((detection.left * scale - offsetX) / targetW).coerceIn(0f, 1f)
+                val normT = ((detection.top * scale - offsetY) / targetH).coerceIn(0f, 1f)
+                val normR = ((detection.right * scale - offsetX) / targetW).coerceIn(0f, 1f)
+                val normB = ((detection.bottom * scale - offsetY) / targetH).coerceIn(0f, 1f)
                 if (normR - normL < 0.05f || normB - normT < 0.05f) {
                     return@mapIndexedNotNull null
                 }
 
-                val cx = b.centerX().coerceIn(0, srcW - 1)
-                val cy = b.centerY().coerceIn(0, srcH - 1)
-                val sampleColor = sampleRegionAverageColor(uprightBitmap, b, cx, cy)
-                val rawLabel = obj.labels.firstOrNull()?.text?.takeIf { it.isNotBlank() }
-                    ?: "Object ${idx + 1}"
+                val bounds = Rect(
+                    detection.left.roundToInt().coerceIn(0, srcW - 1),
+                    detection.top.roundToInt().coerceIn(0, srcH - 1),
+                    detection.right.roundToInt().coerceIn(1, srcW),
+                    detection.bottom.roundToInt().coerceIn(1, srcH)
+                )
+                if (bounds.width() < 2 || bounds.height() < 2) return@mapIndexedNotNull null
+                val sampleColor = sampleRegionAverageColor(
+                    uprightBitmap,
+                    bounds,
+                    bounds.centerX().coerceIn(0, srcW - 1),
+                    bounds.centerY().coerceIn(0, srcH - 1)
+                )
 
                 LiveDetectionBox(
-                    trackingId = obj.trackingId ?: idx,
+                    trackingId = detection.classId * 10 + idx,
                     left = normL,
                     top = normT,
                     right = normR,
                     bottom = normB,
-                    label = rawLabel,
+                    label = detection.label,
+                    confidencePercent = (detection.confidence * 100f).roundToInt(),
                     dominantArgb = sampleColor
                 )
             }
     }
 
     suspend fun analyzeSceneObjects(
+        engine: Yolo26LiteRtEngine,
         sceneBitmap: Bitmap,
         maxObjects: Int = 5,
         swatchCount: Int = 5,
         confidenceThreshold: Float = 0.45f
-    ): List<DetectedRegionItem> = coroutineScope {
+    ): List<DetectedRegionItem> {
         if (sceneBitmap.isRecycled || sceneBitmap.width < 4 || sceneBitmap.height < 4) {
-            return@coroutineScope emptyList()
+            return emptyList()
         }
-        val detected = runDetector(singleImageDetector, sceneBitmap)
+        val detections = withContext(Dispatchers.Default) {
+            engine.segment(sceneBitmap, confidenceThreshold, maxObjects.coerceIn(1, 5))
+        }
+
+        if (detections.isEmpty()) {
+            val fallback = analyzeRegionBox(
+                sceneBitmap = sceneBitmap,
+                regionId = UUID.randomUUID().toString().take(8),
+                left = 0.14f,
+                top = 0.16f,
+                right = 0.86f,
+                bottom = 0.84f,
+                swatchCount = swatchCount,
+                confidenceThreshold = confidenceThreshold,
+                fallbackLabel = "Scene Subject"
+            )
+            return listOf(fallback)
+        }
+
         val srcW = sceneBitmap.width.coerceAtLeast(1).toFloat()
         val srcH = sceneBitmap.height.coerceAtLeast(1).toFloat()
-
-        val rawRegions = detected
-            .mapNotNull { obj ->
-                val b = obj.boundingBox
-                val l = (b.left / srcW).coerceIn(0f, 0.95f)
-                val t = (b.top / srcH).coerceIn(0f, 0.95f)
-                val r = (b.right / srcW).coerceIn(0.05f, 1f)
-                val bot = (b.bottom / srcH).coerceIn(0.05f, 1f)
-                if (r - l < 0.06f || bot - t < 0.06f) {
-                    null
-                } else {
-                    val coarse = obj.labels.firstOrNull()?.text ?: "Object"
-                    Triple(floatArrayOf(l, t, r, bot), coarse, (r - l) * (bot - t))
-                }
-            }
-            .sortedByDescending { it.third }
-            .take(maxObjects.coerceIn(1, 5))
-
-        val finalBoxes = if (rawRegions.isEmpty()) {
-            listOf(
-                Triple(floatArrayOf(0.14f, 0.16f, 0.86f, 0.84f), "Scene Subject", 0.5f)
+        val regions = mutableListOf<DetectedRegionItem>()
+        for ((index, detection) in detections.withIndex()) {
+            val mask = detection.mask ?: continue
+            val left = (detection.left / srcW).coerceIn(0f, 1f)
+            val top = (detection.top / srcH).coerceIn(0f, 1f)
+            val right = (detection.right / srcW).coerceIn(0f, 1f)
+            val bottom = (detection.bottom / srcH).coerceIn(0f, 1f)
+            val swatches = CenterColorExtractor.extractPalette(sceneBitmap, swatchCount, mask)
+            if (swatches.isEmpty()) continue
+            val dominantArgb = swatches.first().argb
+            regions += DetectedRegionItem(
+                regionId = UUID.randomUUID().toString().take(8) + "_$index",
+                left = left,
+                top = top,
+                right = right,
+                bottom = bottom,
+                label = detection.label,
+                confidencePercent = (detection.confidence * 100f).roundToInt(),
+                swatches = swatches,
+                dominantArgb = dominantArgb,
+                colorFamily = ColorNamingEngine.classifyColorFamily(dominantArgb),
+                segmentationMask = mask,
+                segmentationMaskWidth = sceneBitmap.width,
+                segmentationMaskHeight = sceneBitmap.height
             )
-        } else {
-            rawRegions
         }
+        return regions
+    }
 
-        finalBoxes.mapIndexed { index, (coords, coarseLabel, _) ->
-            async {
-                analyzeRegionBox(
-                    sceneBitmap = sceneBitmap,
-                    regionId = UUID.randomUUID().toString().take(8) + "_$index",
-                    left = coords[0],
-                    top = coords[1],
-                    right = coords[2],
-                    bottom = coords[3],
-                    swatchCount = swatchCount,
-                    confidenceThreshold = confidenceThreshold,
-                    fallbackLabel = coarseLabel.ifBlank { "Object ${index + 1}" }
-                )
-            }
-        }.awaitAll()
+    suspend fun attachSegmentationMasks(
+        engine: Yolo26LiteRtEngine,
+        sceneBitmap: Bitmap,
+        regions: List<DetectedRegionItem>,
+        confidenceThreshold: Float = 0.45f
+    ): List<DetectedRegionItem> {
+        if (sceneBitmap.isRecycled || regions.isEmpty()) return regions
+
+        val detections = withContext(Dispatchers.Default) {
+            engine.segment(sceneBitmap, confidenceThreshold, regions.size.coerceIn(1, 5))
+                .filter { it.mask != null }
+                .toMutableList()
+        }
+        if (detections.isEmpty()) return regions
+
+        val sourceWidth = sceneBitmap.width.toFloat()
+        val sourceHeight = sceneBitmap.height.toFloat()
+        return regions.map { region ->
+            val detection = detections.maxByOrNull { candidate ->
+                val left = max(region.left, candidate.left / sourceWidth)
+                val top = max(region.top, candidate.top / sourceHeight)
+                val right = minOf(region.right, candidate.right / sourceWidth)
+                val bottom = minOf(region.bottom, candidate.bottom / sourceHeight)
+                val intersection = max(0f, right - left) * max(0f, bottom - top)
+                val regionArea = (region.right - region.left) * (region.bottom - region.top)
+                val candidateArea = (candidate.right - candidate.left) / sourceWidth *
+                    ((candidate.bottom - candidate.top) / sourceHeight)
+                intersection / (regionArea + candidateArea - intersection).coerceAtLeast(0.0001f)
+            } ?: return@map region
+
+            detections.remove(detection)
+            region.copy(
+                segmentationMask = detection.mask,
+                segmentationMaskWidth = sceneBitmap.width,
+                segmentationMaskHeight = sceneBitmap.height
+            )
+        }
     }
 
     suspend fun analyzeRegionBox(
@@ -193,20 +224,6 @@ object OfflineObjectDetector {
         } finally {
             runCatching { cropped.recycle() }
         }
-    }
-
-    private suspend fun runDetector(
-        detector: com.google.mlkit.vision.objects.ObjectDetector,
-        bitmap: Bitmap
-    ): List<DetectedObject> = suspendCancellableCoroutine { continuation ->
-        val input = InputImage.fromBitmap(bitmap, 0)
-        detector.process(input)
-            .addOnSuccessListener { results ->
-                if (continuation.isActive) continuation.resume(results)
-            }
-            .addOnFailureListener {
-                if (continuation.isActive) continuation.resume(emptyList())
-            }
     }
 
     private fun sampleRegionAverageColor(

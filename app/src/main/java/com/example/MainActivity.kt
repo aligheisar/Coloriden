@@ -84,10 +84,10 @@ fun ColorIdenApp() {
     }
 
     val captureViewModel: CaptureViewModel = viewModel(
-        factory = CaptureViewModel.Factory(repository, settingsRepository)
+        factory = CaptureViewModel.Factory(repository, settingsRepository, appContext)
     )
     val historyViewModel: HistoryViewModel = viewModel(
-        factory = HistoryViewModel.Factory(repository, settingsRepository)
+        factory = HistoryViewModel.Factory(repository, settingsRepository, appContext)
     )
     val settingsViewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.Factory(settingsRepository, repository)
@@ -133,7 +133,7 @@ fun ColorIdenApp() {
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
-                        // Keep CaptureScreen mounted so switching tabs is instant without CameraX rebind stutter
+                        // Keep capture state mounted while CameraX itself is released on inactive tabs.
                         CaptureScreen(
                             viewModel = captureViewModel,
                             isTabActive = isMainTabsVisible && selectedTabIndex == 0,
@@ -225,6 +225,8 @@ fun ColorIdenApp() {
                         item = item,
                         defaultColorFormat = settingsState.settings.defaultColorFormat,
                         hapticsEnabled = hapticsEnabled,
+                        showSegmentationMask = settingsState.settings.detailMaskOverlayEnabled,
+                        onEnsureSegmentationMasks = historyViewModel::ensureSegmentationMasks,
                         onBack = { navController.popBackStack() },
                         onRenameRegion = { regionIndex, newLabel ->
                             item?.let { scene ->

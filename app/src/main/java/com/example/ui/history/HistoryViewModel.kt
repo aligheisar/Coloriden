@@ -1,11 +1,13 @@
 package com.example.ui.history
 
+import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.analysis.OfflineObjectDetector
 import com.example.analysis.PerceptualSimilarityEngine
+import com.example.analysis.Yolo26LiteRtEngine
 import com.example.data.model.CapturedPaletteItem
 import com.example.data.model.ColorFamilyFilter
 import com.example.data.model.DetectedRegionItem
@@ -23,6 +25,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 data class ObjectOccurrence(
     val scene: CapturedPaletteItem,
@@ -48,8 +52,12 @@ data class HistoryUiState(
 
 class HistoryViewModel(
     private val repository: PaletteHistoryRepository,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    appContext: Context
 ) : ViewModel() {
+
+    private val segmentationEngine = Yolo26LiteRtEngine(appContext)
+    private val maskGenerationInProgress = ConcurrentHashMap.newKeySet<Long>()
 
     private val searchQuery = MutableStateFlow("")
     private val selectedFamily = MutableStateFlow(ColorFamilyFilter.ALL)
@@ -141,6 +149,44 @@ class HistoryViewModel(
 
     fun observeItem(id: Long): Flow<CapturedPaletteItem?> = repository.observeItem(id)
 
+    fun ensureSegmentationMasks(
+        sceneId: Long,
+        imagePath: String,
+        regions: List<DetectedRegionItem>
+    ) {
+        if (regions.isEmpty() || regions.all {
+                it.segmentationMaskPath?.let(::File)?.let { maskFile ->
+                    val inversePath = it.inverseSegmentationMaskPath?.let(::File)
+                    val edgePath = it.segmentationEdgeMaskPath?.let(::File)
+                    maskFile.isFile && maskFile.name.contains("_mask_v5_") &&
+                        inversePath?.isFile == true && inversePath.name.contains("_inverse_mask_v5_") &&
+                        edgePath?.isFile == true && edgePath.name.contains("_edge_mask_v5_")
+                } == true
+            }
+        ) return
+        if (!maskGenerationInProgress.add(sceneId)) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val bitmap = BitmapFactory.decodeFile(imagePath)
+            try {
+                if (bitmap == null) return@launch
+                val settings = settingsState.value
+                val maskedRegions = OfflineObjectDetector.attachSegmentationMasks(
+                    engine = segmentationEngine,
+                    sceneBitmap = bitmap,
+                    regions = regions,
+                    confidenceThreshold = settings.sensitivity.confidenceThreshold
+                )
+                if (maskedRegions.any { it.segmentationMask != null }) {
+                    repository.updateRegions(sceneId, maskedRegions)
+                }
+            } finally {
+                bitmap?.recycle()
+                maskGenerationInProgress.remove(sceneId)
+            }
+        }
+    }
+
     fun onSearchQueryChange(newQuery: String) {
         searchQuery.value = newQuery
     }
@@ -204,13 +250,19 @@ class HistoryViewModel(
         }
     }
 
+    override fun onCleared() {
+        segmentationEngine.close()
+        super.onCleared()
+    }
+
     class Factory(
         private val repository: PaletteHistoryRepository,
-        private val settingsRepository: SettingsRepository
+        private val settingsRepository: SettingsRepository,
+        private val appContext: Context
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return HistoryViewModel(repository, settingsRepository) as T
+            return HistoryViewModel(repository, settingsRepository, appContext) as T
         }
     }
 }

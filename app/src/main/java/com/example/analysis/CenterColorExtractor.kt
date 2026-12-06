@@ -6,6 +6,7 @@ import com.example.data.model.ColorSwatchItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 object CenterColorExtractor {
@@ -16,13 +17,39 @@ object CenterColorExtractor {
         val population: Int
     )
 
-    suspend fun extractPalette(bitmap: Bitmap, maxColors: Int = 5): List<ColorSwatchItem> =
+    suspend fun extractPalette(
+        bitmap: Bitmap,
+        maxColors: Int = 5,
+        mask: ByteArray? = null
+    ): List<ColorSwatchItem> =
         withContext(Dispatchers.Default) {
+            if (bitmap.isRecycled || bitmap.width < 1 || bitmap.height < 1) return@withContext emptyList()
+            require(mask == null || mask.size == bitmap.width * bitmap.height) {
+                "Mask dimensions must match the source bitmap"
+            }
+            if (mask != null && mask.none { it.toInt() != 0 }) return@withContext emptyList()
+
             val scaled = scaleForAnalysis(bitmap, maxDim = 200)
-            val palette = Palette.from(scaled)
-                .maximumColorCount(24)
-                .clearFilters()
-                .generate()
+            val fallbackColor = if (mask == null) {
+                scaled.getPixel(scaled.width / 2, scaled.height / 2)
+            } else {
+                val firstMaskedPixel = mask.indexOfFirst { it.toInt() != 0 }
+                bitmap.getPixel(firstMaskedPixel % bitmap.width, firstMaskedPixel / bitmap.width)
+            }
+            val paletteBitmap = if (mask == null) scaled else createMaskedSamplesBitmap(bitmap, scaled, mask)
+            if (paletteBitmap == null) {
+                if (scaled !== bitmap) runCatching { scaled.recycle() }
+                return@withContext emptyList()
+            }
+            val palette = try {
+                Palette.from(paletteBitmap)
+                    .maximumColorCount(24)
+                    .clearFilters()
+                    .generate()
+            } finally {
+                if (paletteBitmap !== scaled) runCatching { paletteBitmap.recycle() }
+                if (scaled !== bitmap) runCatching { scaled.recycle() }
+            }
 
             val orderedCandidates = mutableListOf<CandidateSwatch>()
 
@@ -81,8 +108,7 @@ object CenterColorExtractor {
 
             // Final fallback if still empty
             if (selected.isEmpty()) {
-                val centerPixel = scaled.getPixel(scaled.width / 2, scaled.height / 2)
-                selected += CandidateSwatch(centerPixel, "Dominant", 100)
+                selected += CandidateSwatch(fallbackColor, "Dominant", 100)
             }
 
             val totalPop = selected.sumOf { it.population }.coerceAtLeast(1)
@@ -144,5 +170,38 @@ object CenterColorExtractor {
         val targetW = (w * ratio).roundToInt().coerceAtLeast(1)
         val targetH = (h * ratio).roundToInt().coerceAtLeast(1)
         return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+    }
+
+    private fun createMaskedSamplesBitmap(source: Bitmap, scaled: Bitmap, mask: ByteArray): Bitmap? {
+        val scaledPixels = IntArray(scaled.width * scaled.height)
+        scaled.getPixels(scaledPixels, 0, scaled.width, 0, 0, scaled.width, scaled.height)
+        val samples = IntArray(scaledPixels.size)
+        var sampleCount = 0
+        for (y in 0 until scaled.height) {
+            val sourceY = (y * source.height / scaled.height).coerceIn(0, source.height - 1)
+            for (x in 0 until scaled.width) {
+                val sourceX = (x * source.width / scaled.width).coerceIn(0, source.width - 1)
+                val sourceIndex = sourceY * source.width + sourceX
+                if (mask[sourceIndex].toInt() != 0) {
+                    samples[sampleCount++] = scaledPixels[y * scaled.width + x]
+                }
+            }
+        }
+        if (sampleCount == 0) return null
+        val sampleWidth = min(scaled.width, sampleCount).coerceAtLeast(1)
+        val sampleHeight = (sampleCount + sampleWidth - 1) / sampleWidth
+        val compactSamples = IntArray(sampleWidth * sampleHeight)
+        samples.copyInto(compactSamples, endIndex = sampleCount)
+        for (index in sampleCount until compactSamples.size) {
+            compactSamples[index] = samples[sampleCount - 1]
+        }
+        return Bitmap.createBitmap(
+            compactSamples,
+            0,
+            sampleWidth,
+            sampleWidth,
+            sampleHeight,
+            Bitmap.Config.ARGB_8888
+        )
     }
 }

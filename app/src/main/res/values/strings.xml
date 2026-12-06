@@ -94,10 +94,17 @@
     <string name="settings_section_detection">Object Detection</string>
     <string name="settings_max_objects_title">Max objects per scene</string>
     <string name="settings_max_objects_value">%1$d objects</string>
+    <string name="settings_live_detection_title">Live object detection</string>
+    <string name="settings_live_detection_desc">Show detected objects in the camera preview</string>
+    <string name="settings_detail_mask_overlay_title">Cloud mask on details</string>
+    <string name="settings_detail_mask_overlay_desc">Show soft segmentation instead of object rectangles</string>
+    <string name="settings_live_detection_fps_title">Live detection FPS</string>
+    <string name="settings_live_detection_fps_value">%1$d FPS</string>
     <string name="settings_sensitivity_title">Label sensitivity</string>
     <string name="settings_sensitivity_relaxed">Relaxed</string>
     <string name="settings_sensitivity_balanced">Balanced</string>
     <string name="settings_sensitivity_strict">Strict</string>
+    <string name="capture_hint_detection_disabled">Live detection is off</string>
     <string name="settings_section_palette">Color &amp; Feedback</string>
     <string name="settings_default_format_title">Default color format</string>
     <string name="settings_swatch_count_title">Colors per object</string>

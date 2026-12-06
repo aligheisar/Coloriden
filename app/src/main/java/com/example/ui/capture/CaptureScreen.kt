@@ -263,21 +263,24 @@ fun CaptureScreen(
     ) {
         if (hasCameraPermission) {
             Box(modifier = Modifier.fillMaxSize()) {
-                CameraPreviewView(
-                    isTabActive = isTabActive,
-                    onPreviewViewReady = { previewViewRef = it },
-                    onPreviewSizeChanged = { w, h ->
-                        previewWidth = w
-                        previewHeight = h
-                    },
-                    onImageCaptureReady = { imageCapture = it },
-                    onCameraReady = { camera = it },
-                    canAcceptFrame = { isTabActive && viewModel.canAcceptLiveFrame() },
-                    onAnalysisFrame = { bitmap ->
-                        viewModel.onLiveSceneFrame(bitmap, previewWidth, previewHeight)
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                if (isTabActive) {
+                    CameraPreviewView(
+                        isTabActive = true,
+                        onPreviewViewReady = { previewViewRef = it },
+                        onPreviewSizeChanged = { w, h ->
+                            previewWidth = w
+                            previewHeight = h
+                        },
+                        onImageCaptureReady = { imageCapture = it },
+                        onCameraReady = { camera = it },
+                        onCameraError = viewModel::reportCameraError,
+                        canAcceptFrame = { viewModel.canAcceptLiveFrame() },
+                        onAnalysisFrame = { bitmap ->
+                            viewModel.onLiveSceneFrame(bitmap, previewWidth, previewHeight)
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
 
                 // Live Multi-Object Bounding Rectangles ONLY (no center rectangle)
                 LiveObjectBoxesOverlay(
@@ -498,7 +501,11 @@ fun CaptureScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 val hintText = when (uiState.liveDetections.size) {
-                    0 -> stringResource(R.string.capture_hint_scanning)
+                    0 -> if (settings.liveDetectionEnabled) {
+                        stringResource(R.string.capture_hint_scanning)
+                    } else {
+                        stringResource(R.string.capture_hint_detection_disabled)
+                    }
                     1 -> stringResource(R.string.capture_hint_detected_single)
                     else -> stringResource(R.string.capture_hint_detected_multi, uiState.liveDetections.size)
                 }
@@ -702,6 +709,7 @@ private fun CameraPreviewView(
     onPreviewSizeChanged: (Int, Int) -> Unit,
     onImageCaptureReady: (ImageCapture?) -> Unit,
     onCameraReady: (Camera?) -> Unit,
+    onCameraError: (String) -> Unit,
     canAcceptFrame: () -> Boolean,
     onAnalysisFrame: (Bitmap) -> Unit,
     modifier: Modifier = Modifier
@@ -809,6 +817,7 @@ private fun CameraPreviewView(
                     }
                 }.onFailure { err ->
                     Log.e(TAG, "Failed to bind CameraX use cases", err)
+                    onCameraError("Unable to start the camera. Check permission and try again.")
                 }
             }, ContextCompat.getMainExecutor(context))
 
@@ -830,8 +839,8 @@ private fun LiveObjectBoxesOverlay(
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
 
-        detections.forEachIndexed { idx, box ->
-            key("${box.trackingId}_$idx") {
+        detections.forEach { box ->
+            key(box.trackingId) {
                 val animLeft by animateFloatAsState(
                     targetValue = box.left,
                     animationSpec = spring(
@@ -893,20 +902,6 @@ private fun LiveObjectBoxesOverlay(
                             style = Stroke(width = 1.5.dp.toPx())
                         )
 
-                        val tick = 18.dp.toPx().coerceAtMost(size.minDimension * 0.28f)
-                        val strokeW = 3.5.dp.toPx()
-                        // Top-left corner accent
-                        drawLine(boxColor, Offset(corner * 0.4f, 0f), Offset(corner * 0.4f + tick, 0f), strokeW, StrokeCap.Round)
-                        drawLine(boxColor, Offset(0f, corner * 0.4f), Offset(0f, corner * 0.4f + tick), strokeW, StrokeCap.Round)
-                        // Top-right corner accent
-                        drawLine(boxColor, Offset(size.width - corner * 0.4f, 0f), Offset(size.width - corner * 0.4f - tick, 0f), strokeW, StrokeCap.Round)
-                        drawLine(boxColor, Offset(size.width, corner * 0.4f), Offset(size.width, corner * 0.4f + tick), strokeW, StrokeCap.Round)
-                        // Bottom-left corner accent
-                        drawLine(boxColor, Offset(corner * 0.4f, size.height), Offset(corner * 0.4f + tick, size.height), strokeW, StrokeCap.Round)
-                        drawLine(boxColor, Offset(0f, size.height - corner * 0.4f), Offset(0f, size.height - corner * 0.4f - tick), strokeW, StrokeCap.Round)
-                        // Bottom-right corner accent
-                        drawLine(boxColor, Offset(size.width - corner * 0.4f, size.height), Offset(size.width - corner * 0.4f - tick, size.height), strokeW, StrokeCap.Round)
-                        drawLine(boxColor, Offset(size.width, size.height - corner * 0.4f), Offset(size.width, size.height - corner * 0.4f - tick), strokeW, StrokeCap.Round)
                     }
 
                     Surface(
@@ -929,7 +924,11 @@ private fun LiveObjectBoxesOverlay(
                                     .background(boxColor)
                             )
                             Text(
-                                text = box.label,
+                                text = if (box.confidencePercent > 0) {
+                                    "${box.label} ${box.confidencePercent}%"
+                                } else {
+                                    box.label
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
                                 maxLines = 1,

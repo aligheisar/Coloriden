@@ -9,7 +9,7 @@ lifecycleViewmodelCompose = "2.8.7"
 lifecycleRuntimeCompose = "2.8.7"
 activityCompose = "1.10.1"
 kotlin = "2.4.21"
-composeBom = "2024.09.00"
+composeBom = "2025.08.00"
 googleDevtoolsKsp = "2.3.14"
 navigationCompose = "2.8.9"
 roomRuntime = "2.7.0"
@@ -42,7 +42,7 @@ credentials = "1.5.0"
 googleid = "1.1.1"
 palette = "1.0.0"
 mlkitImageLabeling = "17.0.9"
-mlkitObjectDetection = "17.0.2"
+litert = "2.4.1"
 kotlinxSerializationJson = "1.8.0"
 
 
@@ -100,8 +100,8 @@ androidx-credentials-play-services = { group = "androidx.credentials", name = "c
 googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
 androidx-palette = { group = "androidx.palette", name = "palette", version.ref = "palette" }
 mlkit-image-labeling = { group = "com.google.mlkit", name = "image-labeling", version.ref = "mlkitImageLabeling" }
-mlkit-vision-objects = { group = "com.google.mlkit", name = "object-detection", version.ref = "mlkitObjectDetection" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
+litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
 
 
 [plugins]
