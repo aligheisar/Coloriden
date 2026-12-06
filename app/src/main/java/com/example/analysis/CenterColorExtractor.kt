@@ -6,6 +6,7 @@ import com.example.data.model.ColorSwatchItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 object CenterColorExtractor {
