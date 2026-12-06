@@ -9,7 +9,7 @@
         "-avd",
         "ColorIden_API_31",
         "-gpu",
-        "swiftshader"
+        "host"
       ],
       "options": {
         "env": {
