@@ -64,7 +64,6 @@ class PostCaptureSegmenter private constructor(
             // One warm-up run compiles GPU shaders / XNNPACK caches off the UI thread
             inputs[0].writeFloat(inputFloats)
             model.run(inputs, outputs)
-            outputs[0].readFloat()
         } catch (e: Exception) {
             close()
             throw e
@@ -273,7 +272,7 @@ class PostCaptureSegmenter private constructor(
             val appContext = context.applicationContext
             val stagedFile = stageModelAsset(appContext)
 
-            // 1. Evaluate GPU acceleration first, falling back cleanly to CPU XNNPACK on unsupported devices/ops
+            // Evaluate GPU acceleration first, falling back cleanly to CPU XNNPACK on unsupported devices/ops
             try {
                 val gpuModel = CompiledModel.create(
                     stagedFile.path,
@@ -287,30 +286,12 @@ class PostCaptureSegmenter private constructor(
                 Log.w(SEG_TAG, "GPU probe failed for MagicTouch, falling back to CPU", t)
             }
 
-            // 2. XNNPACK CPU with weight cache
-            try {
-                val cpuModel = CompiledModel.create(
-                    stagedFile.path,
-                    buildCpuOptions(appContext),
-                    sharedEnvironment
-                )
-                return PostCaptureSegmenter(cpuModel, Accelerator.CPU)
-            } catch (t: Throwable) {
-                Log.w(SEG_TAG, "XNNPACK CPU options failed for MagicTouch, retrying default CPU options: ${t.message}")
-            }
-
-            // 3. Plain CPU fallback without weight cache or custom flags
-            val plainCpuOptions = CompiledModel.Options(Accelerator.CPU).apply {
-                cpuOptions = CompiledModel.CpuOptions(
-                    numThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-                )
-            }
-            val fallbackModel = CompiledModel.create(
+            val cpuModel = CompiledModel.create(
                 stagedFile.path,
-                plainCpuOptions,
+                buildCpuOptions(appContext),
                 sharedEnvironment
             )
-            return PostCaptureSegmenter(fallbackModel, Accelerator.CPU)
+            return PostCaptureSegmenter(cpuModel, Accelerator.CPU)
         }
 
         /**
@@ -373,7 +354,7 @@ class PostCaptureSegmenter private constructor(
 
         private fun stageModelAsset(context: Context): File =
             File(context.noBackupFilesDir, "$SEG_STAGE_VERSION-$SEG_ASSET_NAME").also { file ->
-                if (!file.isFile || file.length() < 100_000L) {
+                if (!file.isFile) {
                     context.noBackupFilesDir.listFiles()?.forEach { old ->
                         if (old.name.endsWith("-$SEG_ASSET_NAME")) {
                             old.delete()

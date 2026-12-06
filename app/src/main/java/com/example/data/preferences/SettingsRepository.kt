@@ -22,9 +22,9 @@ enum class ThemeMode {
 }
 
 enum class DetectionSensitivity(val confidenceThreshold: Float) {
-    RELAXED(0.30f),
-    BALANCED(0.40f),
-    STRICT(0.55f)
+    RELAXED(0.35f),
+    BALANCED(0.45f),
+    STRICT(0.60f)
 }
 
 data class UserSettings(
