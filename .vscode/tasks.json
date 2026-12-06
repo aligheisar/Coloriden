@@ -1,0 +1,83 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Android: Start ColorIden AVD",
+      "type": "shell",
+      "command": "emulator",
+      "args": [
+        "-avd",
+        "ColorIden_API_31",
+        "-gpu",
+        "swiftshader_indirect"
+      ],
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "android-emulator",
+        "pattern": [
+          {
+            "regexp": "^$"
+          }
+        ],
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^INFO\\s+\\| Android emulator version",
+          "endsPattern": "^INFO\\s+\\| Boot completed in"
+        }
+      }
+    },
+    {
+      "label": "Android: Build debug APK",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        ":app:assembleDebug",
+        "--console=plain"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "Android: Install debug APK",
+      "type": "shell",
+      "command": "adb",
+      "args": [
+        "-e",
+        "install",
+        "-r",
+        "${workspaceFolder}/app/build/outputs/apk/debug/app-debug.apk"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "dependsOn": "Android: Build debug APK",
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      "label": "Android: Launch app",
+      "type": "shell",
+      "command": "adb",
+      "args": [
+        "-e",
+        "shell",
+        "am",
+        "start",
+        "-n",
+        "com.aligheisar.coloriden/com.example.MainActivity"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "dependsOn": "Android: Install debug APK",
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    }
+  ]
+}
