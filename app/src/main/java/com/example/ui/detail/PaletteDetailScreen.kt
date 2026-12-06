@@ -698,8 +698,8 @@ private fun HeroSceneAndEditorSection(
                             model = File(edgePath),
                             contentDescription = null,
                             contentScale = ContentScale.FillBounds,
-                            alpha = 0.18f,
-                            modifier = Modifier.fillMaxSize().blur(8.dp)
+                            alpha = 0.12f,
+                            modifier = Modifier.fillMaxSize().blur(10.dp)
                         )
                     }
                 }
