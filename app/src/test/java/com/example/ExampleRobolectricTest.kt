@@ -12,6 +12,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.analysis.CenterColorExtractor
 import com.example.analysis.ColorNamingEngine
 import com.example.analysis.ImageCropper
+import com.example.analysis.LetterboxTransform
+import com.example.analysis.LiveDetectionBox
+import com.example.analysis.LiveDetectionTracker
 import com.example.analysis.PerceptualSimilarityEngine
 import com.example.data.model.ColorSwatchItem
 import com.example.data.model.CapturedPaletteItem
@@ -29,7 +32,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class ExampleRobolectricTest {
 
   @get:Rule
@@ -74,6 +77,72 @@ class ExampleRobolectricTest {
         swatches.first().argb
       ) < 25.0
     )
+  }
+
+  @Test
+  fun `masked palette excludes colors outside the object mask`() = runTest {
+    val bitmap = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+    val objectColor = Color.rgb(40, 180, 90)
+    val backgroundColor = Color.rgb(220, 40, 170)
+    val mask = ByteArray(100 * 100)
+    for (y in 0 until 100) {
+      for (x in 0 until 100) {
+        val isObject = x in 25 until 75 && y in 25 until 75
+        bitmap.setPixel(x, y, if (isObject) objectColor else backgroundColor)
+        if (isObject) mask[y * 100 + x] = 1
+      }
+    }
+
+    val swatches = CenterColorExtractor.extractPalette(bitmap, maxColors = 3, mask = mask)
+    assertTrue(swatches.isNotEmpty())
+    assertTrue(
+      ColorNamingEngine.perceptualDistance(objectColor, swatches.first().argb) < 25.0
+    )
+    assertTrue(
+      swatches.none {
+        ColorNamingEngine.perceptualDistance(backgroundColor, it.argb) < 25.0
+      }
+    )
+    assertTrue(swatches.none { ColorNamingEngine.perceptualDistance(Color.BLACK, it.argb) < 25.0 })
+    assertEquals(100, swatches.sumOf { it.populationPercent })
+  }
+
+  @Test
+  fun `live detections retain track identity across small shifts and brief gaps`() {
+    val tracker = LiveDetectionTracker()
+    fun box(left: Float) = LiveDetectionBox(
+      trackingId = -1,
+      left = left,
+      top = 0.2f,
+      right = left + 0.25f,
+      bottom = 0.6f,
+      label = "cup",
+      confidencePercent = 87,
+      dominantArgb = Color.GREEN
+    )
+
+    val initial = tracker.update(listOf(box(0.1f)), nowMs = 1000L).single()
+    tracker.update(emptyList(), nowMs = 1200L)
+    val shifted = tracker.update(listOf(box(0.12f)), nowMs = 1300L).single()
+
+    assertEquals(initial.trackingId, shifted.trackingId)
+  }
+
+  @Test
+  fun `letterbox transform preserves aspect ratio and maps source bounds`() {
+    val portrait = LetterboxTransform.create(sourceWidth = 720, sourceHeight = 1280)
+    assertEquals(360, portrait.resizedWidth)
+    assertEquals(640, portrait.resizedHeight)
+    assertEquals(140, portrait.padLeft)
+    assertEquals(0f, portrait.sourceX(140f), 0.001f)
+    assertEquals(720f, portrait.sourceX(500f), 0.001f)
+
+    val landscape = LetterboxTransform.create(sourceWidth = 1280, sourceHeight = 720)
+    assertEquals(640, landscape.resizedWidth)
+    assertEquals(360, landscape.resizedHeight)
+    assertEquals(140, landscape.padTop)
+    assertEquals(0f, landscape.sourceY(140f), 0.001f)
+    assertEquals(720f, landscape.sourceY(500f), 0.001f)
   }
 
   @Test
@@ -211,7 +280,7 @@ class ExampleRobolectricTest {
     val db = com.example.data.local.ColorIdenDatabase.getInstance(context)
     val repo = com.example.data.repository.PaletteHistoryRepository(context, db.capturedPaletteDao())
     val settings = com.example.data.preferences.SettingsRepository(context)
-    val vm = com.example.ui.capture.CaptureViewModel(repo, settings)
+    val vm = com.example.ui.capture.CaptureViewModel(repo, settings, context)
 
     assertTrue(vm.beginCapturePending())
     assertTrue(vm.uiState.value.isAnalyzing)

@@ -14,7 +14,7 @@ An Android camera app that detects objects in a scene and extracts a color palet
 
 - **UI**: Kotlin, Jetpack Compose, Material 3, Navigation Compose
 - **Camera & Imaging**: CameraX, Android Photo Picker, Coil
-- **Vision & Color**: ML Kit Object Detection, ML Kit Image Labeling, AndroidX Palette, perceptual `dHash`
+- **Vision & Color**: LiteRT CPU inference (YOLO26n detection and YOLO26n-seg instance masks), bundled ML Kit Image Labeling, AndroidX Palette, perceptual `dHash`
 - **Storage**: Room, Jetpack DataStore Preferences
 
 ## Permissions
@@ -22,7 +22,11 @@ An Android camera app that detects objects in a scene and extracts a color palet
 - `CAMERA` for live viewfinder detection and capture
 - `VIBRATE` for optional haptic feedback
 
-No `INTERNET` permission is declared; detection, naming, and storage run locally.
+No `INTERNET` permission is declared; detection, naming, and storage run locally. The detector and instance-segmentation models are bundled for first-launch offline use.
+
+## Model Licensing
+
+The bundled Ultralytics YOLO26 models and this application are distributed under AGPL-3.0. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for model provenance, checksums, and runtime notices.
 
 ## Build & Test
 

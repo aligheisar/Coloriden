@@ -84,7 +84,7 @@ fun ColorIdenApp() {
     }
 
     val captureViewModel: CaptureViewModel = viewModel(
-        factory = CaptureViewModel.Factory(repository, settingsRepository)
+        factory = CaptureViewModel.Factory(repository, settingsRepository, appContext)
     )
     val historyViewModel: HistoryViewModel = viewModel(
         factory = HistoryViewModel.Factory(repository, settingsRepository)
@@ -133,7 +133,7 @@ fun ColorIdenApp() {
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
-                        // Keep CaptureScreen mounted so switching tabs is instant without CameraX rebind stutter
+                        // Keep capture state mounted while CameraX itself is released on inactive tabs.
                         CaptureScreen(
                             viewModel = captureViewModel,
                             isTabActive = isMainTabsVisible && selectedTabIndex == 0,
