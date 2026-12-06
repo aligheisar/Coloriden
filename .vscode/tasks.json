@@ -32,6 +32,20 @@
       }
     },
     {
+      "label": "Android: Prepare debug keystore",
+      "type": "shell",
+      "command": "sh",
+      "args": [
+        "-c",
+        "test -f debug.keystore || { test -f debug.keystore.base64 && base64 -d debug.keystore.base64 > debug.keystore; } || keytool -genkeypair -v -keystore debug.keystore -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 -alias androiddebugkey -storepass android -keypass android -dname \"CN=Android Debug, O=Android, C=US\""
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "hide": true
+    },
+    {
       "label": "Android: Build debug APK",
       "type": "shell",
       "command": "./gradlew",
@@ -39,6 +53,8 @@
         ":app:assembleDebug",
         "--console=plain"
       ],
+      "dependsOn": "Android: Prepare debug keystore",
+      "dependsOrder": "sequence",
       "options": {
         "cwd": "${workspaceFolder}"
       },
@@ -49,6 +65,48 @@
       }
     },
     {
+      "label": "Android: Prepare release keystore",
+      "type": "shell",
+      "command": "sh",
+      "args": [
+        "-c",
+        "test -f my-upload-key.jks || keytool -genkeypair -v -keystore my-upload-key.jks -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 3650 -alias upload -storepass \"$STORE_PASSWORD\" -keypass \"$KEY_PASSWORD\" -dname \"CN=Color Iden, O=Color Iden, C=US\""
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "STORE_PASSWORD": "ci-release-signing-pass",
+          "KEY_PASSWORD": "ci-release-signing-pass"
+        }
+      },
+      "problemMatcher": [],
+      "hide": true
+    },
+    {
+      "label": "Android: Build release APK",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        ":app:assembleRelease",
+        "--console=plain"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "KEYSTORE_PATH": "${workspaceFolder}/my-upload-key.jks",
+          "STORE_PASSWORD": "ci-release-signing-pass",
+          "KEY_PASSWORD": "ci-release-signing-pass"
+        }
+      },
+      "dependsOn": "Android: Prepare release keystore",
+      "dependsOrder": "sequence",
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": false
+      }
+    },
+    {
       "label": "Android: Install debug APK",
       "type": "shell",
       "command": "adb",
@@ -56,7 +114,7 @@
         "-e",
         "install",
         "-r",
-        "${workspaceFolder}/app/build/outputs/apk/debug/app-debug.apk"
+        "${workspaceFolder}/build/outputs/apk/debug/app-debug.apk"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -85,6 +143,23 @@
       "problemMatcher": []
     },
     {
+      "label": "Android: Install release APK on phone",
+      "type": "shell",
+      "command": "adb",
+      "args": [
+        "-d",
+        "install",
+        "-r",
+        "${workspaceFolder}/build/outputs/apk/release/app-release.apk"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "dependsOn": "Android: Build release APK",
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
       "label": "Android: Install debug APK on phone",
       "type": "shell",
       "command": "adb",
@@ -92,13 +167,41 @@
         "-d",
         "install",
         "-r",
-        "${workspaceFolder}/app/build/outputs/apk/debug/app-debug.apk"
+        "${workspaceFolder}/build/outputs/apk/debug/app-debug.apk"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
       },
       "dependsOn": "Android: Build debug APK",
       "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      "label": "Android: Uninstall app",
+      "type": "shell",
+      "command": "adb",
+      "args": [
+        "-e",
+        "uninstall",
+        "com.aligheisar.coloriden"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Android: Uninstall app on phone",
+      "type": "shell",
+      "command": "adb",
+      "args": [
+        "-d",
+        "uninstall",
+        "com.aligheisar.coloriden"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
       "problemMatcher": []
     },
     {

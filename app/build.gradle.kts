@@ -8,6 +8,9 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
 }
 
+// Write all module build output to the top-level build directory instead of app/build.
+layout.buildDirectory.set(rootProject.layout.buildDirectory)
+
 android {
   namespace = "com.example"
   compileSdk = 36

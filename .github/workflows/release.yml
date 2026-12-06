@@ -134,9 +134,9 @@ jobs:
       - name: Collect APKs for Release Assets
         run: |
           mkdir -p release-assets
-          cp app/build/outputs/apk/release/app-release.apk \
+          cp build/outputs/apk/release/app-release.apk \
             "release-assets/color-iden-v${{ steps.version.outputs.version_name }}-release.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk \
+          cp build/outputs/apk/debug/app-debug.apk \
             "release-assets/color-iden-v${{ steps.version.outputs.version_name }}-debug.apk"
           ls -lh release-assets/*.apk
 
