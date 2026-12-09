@@ -1,0 +1,8 @@
+{
+  "terminal.integrated.env.linux": {
+    "ANDROID_HOME": "${env:HOME}/Android/Sdk",
+    "GRADLE_USER_HOME": "${env:HOME}/.local/share/gradle",
+    "JAVA_HOME": "/usr/lib/jvm/java-17-openjdk",
+    "PATH": "${env:PATH}:${env:HOME}/Android/Sdk/cmdline-tools/latest/bin:${env:HOME}/Android/Sdk/platform-tools:${env:HOME}/Android/Sdk/emulator"
+  }
+}
