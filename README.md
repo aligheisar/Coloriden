@@ -47,3 +47,10 @@ Requires JDK 21 and Android SDK (compile/target SDK 36, min SDK 24).
 
 - **Build & Test** (`.github/workflows/build.yml`): Runs unit tests and builds the debug APK on pushes and pull requests to `main` or `master`.
 - **Release** (`.github/workflows/release.yml`): Builds debug and release APKs on `v*` tags or manual workflow dispatch and attaches them to a GitHub Release. Publishing fails unless `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, and `RELEASE_KEY_PASSWORD` repository secrets are configured; the release uses only the stable protected upload key.
+
+## Backup & Restore
+
+Android cloud backup and device transfer are enabled. Backups include the Room
+database, files under `files/captures/` (scene photos and segmentation masks),
+and app preferences. Restored database paths are normalized to the restored
+app's `files/captures/` directory so capture and mask references remain valid.
