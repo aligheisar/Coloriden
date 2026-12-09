@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -345,6 +346,7 @@ fun PaletteDetailScreen(
                         Column(
                             modifier = Modifier
                                 .weight(0.95f)
+                                .imePadding()
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
@@ -397,6 +399,7 @@ fun PaletteDetailScreen(
                         Column(
                             modifier = Modifier
                                 .weight(1.05f)
+                                .imePadding()
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
@@ -421,6 +424,7 @@ fun PaletteDetailScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .imePadding()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp)
                             .padding(bottom = 28.dp),

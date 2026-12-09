@@ -340,6 +340,23 @@ class PaletteHistoryRepository(
                 )
             )
         }
+        val capturesDir = File(context.filesDir, "captures")
+        val normalizedRegions = parsedRegions.map { region ->
+            region.copy(
+                segmentationMaskPath = normalizeRestoredFilePath(
+                    region.segmentationMaskPath,
+                    capturesDir
+                ),
+                inverseSegmentationMaskPath = normalizeRestoredFilePath(
+                    region.inverseSegmentationMaskPath,
+                    capturesDir
+                ),
+                segmentationEdgeMaskPath = normalizeRestoredFilePath(
+                    region.segmentationEdgeMaskPath,
+                    capturesDir
+                )
+            )
+        }
 
         return CapturedPaletteItem(
             id = id,
@@ -347,12 +364,20 @@ class PaletteHistoryRepository(
             secondaryLabels = parsedSecondary,
             confidencePercent = confidencePercent,
             swatches = parsedSwatches,
-            regions = parsedRegions,
+            regions = normalizedRegions,
             dominantArgb = dominantArgb,
             colorFamily = colorFamily,
             perceptualHash = perceptualHash,
-            imagePath = imagePath,
+            imagePath = normalizeRestoredFilePath(imagePath, capturesDir) ?: imagePath,
             createdAtMillis = createdAtMillis
         )
+    }
+
+    private fun normalizeRestoredFilePath(path: String?, capturesDir: File): String? {
+        if (path.isNullOrBlank()) return null
+        val fileName = File(path).name
+        if (fileName.isBlank()) return path
+        val normalized = File(capturesDir, fileName)
+        return normalized.absolutePath
     }
 }

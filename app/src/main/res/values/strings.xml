@@ -23,6 +23,10 @@
     <string name="permission_camera_title">Point, detect &amp; capture palettes</string>
     <string name="permission_camera_body">Color Iden detects objects in your camera locally on-device and extracts a separate color palette for every item in the scene. Nothing leaves your phone.</string>
     <string name="permission_camera_cta">Enable Camera</string>
+    <string name="permission_camera_open_settings">Open Camera Permission Settings</string>
+    <string name="permission_camera_rationale_title">Camera access is needed for live detection</string>
+    <string name="permission_camera_rationale_body">Allow camera access to scan objects and extract palettes on your device. You can also use the Photo Picker to analyze an existing image.</string>
+    <string name="permission_camera_rationale_cta">Continue</string>
     <string name="permission_or_pick_photo">Or pick a photo from device</string>
 
     <!-- Result Sheet & Detail -->
