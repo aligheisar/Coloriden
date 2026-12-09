@@ -4,11 +4,15 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.Settings
 import android.util.Log
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -86,10 +90,12 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -128,6 +134,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -172,11 +181,45 @@ fun CaptureScreen(
                 PackageManager.PERMISSION_GRANTED
         )
     }
+    var showCameraPermissionRationale by remember { mutableStateOf(false) }
+    var cameraPermissionRequested by remember { mutableStateOf(false) }
+    var cameraPermissionDeniedPermanently by remember { mutableStateOf(false) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasCameraPermission = granted
+        cameraPermissionRequested = true
+        cameraPermissionDeniedPermanently =
+            !granted &&
+                cameraPermissionRequested &&
+                (context as? ComponentActivity)?.let {
+                    !ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.CAMERA)
+                } == true
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                hasCameraPermission = granted
+                cameraPermissionDeniedPermanently =
+                    !granted &&
+                        cameraPermissionRequested &&
+                        (context as? ComponentActivity)?.let {
+                            !ActivityCompat.shouldShowRequestPermissionRationale(
+                                it,
+                                Manifest.permission.CAMERA
+                            )
+                        } == true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -244,6 +287,30 @@ fun CaptureScreen(
             delay(850L)
             focusTapOffset = null
         }
+    }
+
+    if (showCameraPermissionRationale) {
+        AlertDialog(
+            onDismissRequest = { showCameraPermissionRationale = false },
+            title = { Text(stringResource(R.string.permission_camera_rationale_title)) },
+            text = { Text(stringResource(R.string.permission_camera_rationale_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCameraPermissionRationale = false
+                        cameraPermissionRequested = true
+                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                ) {
+                    Text(stringResource(R.string.permission_camera_rationale_cta))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCameraPermissionRationale = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
     }
 
     LaunchedEffect(uiState.isFlashOn, camera, isTabActive) {
@@ -577,7 +644,29 @@ fun CaptureScreen(
             }
         } else {
             CameraPermissionView(
-                onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                deniedPermanently = cameraPermissionDeniedPermanently,
+                onRequestPermission = {
+                    val activity = context as? ComponentActivity
+                    val shouldExplain = activity?.let {
+                        ActivityCompat.shouldShowRequestPermissionRationale(
+                            it,
+                            Manifest.permission.CAMERA
+                        )
+                    } == true
+                    if (shouldExplain) {
+                        showCameraPermissionRationale = true
+                    } else {
+                        cameraPermissionRequested = true
+                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                },
+                onOpenSettings = {
+                    val intent = Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                    context.startActivity(intent)
+                },
                 onPickPhoto = {
                     photoPickerLauncher.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -1039,7 +1128,9 @@ private fun ExpressiveShutterButton(
 
 @Composable
 private fun CameraPermissionView(
+    deniedPermanently: Boolean,
     onRequestPermission: () -> Unit,
+    onOpenSettings: () -> Unit,
     onPickPhoto: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1092,7 +1183,7 @@ private fun CameraPermissionView(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Button(
-                    onClick = onRequestPermission,
+                    onClick = if (deniedPermanently) onOpenSettings else onRequestPermission,
                     shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
                     modifier = Modifier
@@ -1101,7 +1192,13 @@ private fun CameraPermissionView(
                         .testTag("grant_camera_permission_button")
                 ) {
                     Text(
-                        text = stringResource(R.string.permission_camera_cta),
+                        text = stringResource(
+                            if (deniedPermanently) {
+                                R.string.permission_camera_open_settings
+                            } else {
+                                R.string.permission_camera_cta
+                            }
+                        ),
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
