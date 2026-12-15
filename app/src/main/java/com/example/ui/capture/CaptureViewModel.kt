@@ -185,7 +185,7 @@ class CaptureViewModel(
         previewHeight: Int
     ) {
         if (uprightBitmap.isRecycled) {
-            cancelCapturePending("Unable to read captured frame.")
+            cancelCapturePending("capture_error_read_frame")
             return
         }
         captureInFlight.set(true)
@@ -218,7 +218,7 @@ class CaptureViewModel(
                 _uiState.update {
                     it.copy(
                         isAnalyzing = false,
-                        errorMessage = t.localizedMessage ?: "Unable to analyze captured scene."
+                        errorMessage = "capture_error_analyze_scene"
                     )
                 }
             } finally {
@@ -238,7 +238,7 @@ class CaptureViewModel(
                 }
                 if (decoded == null) {
                     _uiState.update {
-                        it.copy(isAnalyzing = false, errorMessage = "Could not load selected photo.")
+                        it.copy(isAnalyzing = false, errorMessage = "capture_error_load_photo")
                     }
                     return@launch
                 }
@@ -251,7 +251,7 @@ class CaptureViewModel(
                 _uiState.update {
                     it.copy(
                         isAnalyzing = false,
-                        errorMessage = t.localizedMessage ?: "Failed to analyze photo."
+                        errorMessage = "capture_error_analyze_photo"
                     )
                 }
             } finally {

@@ -233,7 +233,14 @@ fun CaptureScreen(
 
     LaunchedEffect(uiState.errorMessage) {
         uiState.errorMessage?.let { msg ->
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            val localizedMessage = when (msg) {
+                "capture_error_read_frame" -> context.getString(R.string.capture_error_read_frame)
+                "capture_error_analyze_scene" -> context.getString(R.string.capture_error_analyze_scene)
+                "capture_error_load_photo" -> context.getString(R.string.capture_error_load_photo)
+                "capture_error_analyze_photo" -> context.getString(R.string.capture_error_analyze_photo)
+                else -> msg
+            }
+            Toast.makeText(context, localizedMessage, Toast.LENGTH_SHORT).show()
             viewModel.clearError()
         }
     }
@@ -589,7 +596,7 @@ fun CaptureScreen(
                         if (captureUseCase == null) {
                             Toast.makeText(
                                 context,
-                                "Camera is still starting…",
+                                context.getString(R.string.camera_starting),
                                 Toast.LENGTH_SHORT
                             ).show()
                             return@ExpressiveShutterButton
@@ -906,7 +913,7 @@ private fun CameraPreviewView(
                     }
                 }.onFailure { err ->
                     Log.e(TAG, "Failed to bind CameraX use cases", err)
-                    onCameraError("Unable to start the camera. Check permission and try again.")
+                    onCameraError(context.getString(R.string.camera_start_failed))
                 }
             }, ContextCompat.getMainExecutor(context))
 
