@@ -185,3 +185,40 @@ jobs:
               --generate-notes \
               $PRERELEASE_FLAG
           fi
+
+      - name: Publish APK to Myket
+        if: ${{ steps.version.outputs.prerelease != 'true' }}
+        env:
+          MYKET_ACCESS_TOKEN: ${{ secrets.MYKET_ACCESS_TOKEN }}
+          MYKET_PACKAGE_NAME: com.aligheisar.coloriden
+          MYKET_RELEASE_APK: build/outputs/apk/release/app-release.apk
+          MYKET_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$MYKET_ACCESS_TOKEN" ]; then
+            echo "::error::Missing MYKET_ACCESS_TOKEN repository or environment secret."
+            exit 1
+          fi
+
+          API_BASE="https://developer.myket.ir/api/partners/applications/${MYKET_PACKAGE_NAME}/release-bundle"
+
+          curl --fail-with-body --silent --show-error \
+            -X PUT \
+            -H "X-Access-Token: ${MYKET_ACCESS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data "$(jq -n --arg title "Color Iden ${MYKET_VERSION_NAME}" '{title: $title}')" \
+            "$API_BASE"
+
+          curl --fail-with-body --silent --show-error \
+            -X PUT \
+            -H "X-Access-Token: ${MYKET_ACCESS_TOKEN}" \
+            -F "file=@${MYKET_RELEASE_APK};type=application/vnd.android.package-archive" \
+            "$API_BASE/upload"
+
+          curl --fail-with-body --silent --show-error \
+            -X POST \
+            -H "X-Access-Token: ${MYKET_ACCESS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data '{"isManualPublish":false}' \
+            "$API_BASE/commit"
