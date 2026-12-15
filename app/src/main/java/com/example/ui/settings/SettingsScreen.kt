@@ -58,6 +58,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,6 +136,38 @@ fun SettingsScreen(
                 },
                 tagPrefix = "theme_mode",
                 onSelect = viewModel::setThemeMode
+            )
+
+            Text(
+                text = stringResource(R.string.settings_language_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val selectedLanguage = when (AppCompatDelegate.getApplicationLocales().toLanguageTags()) {
+                "en" -> "en"
+                "fa" -> "fa"
+                else -> "system"
+            }
+            PillOptionRow(
+                options = listOf("system", "en", "fa"),
+                selected = selectedLanguage,
+                labelProvider = { language ->
+                    when (language) {
+                        "en" -> stringResource(R.string.settings_language_english)
+                        "fa" -> stringResource(R.string.settings_language_persian)
+                        else -> stringResource(R.string.settings_language_system)
+                    }
+                },
+                tagPrefix = "language",
+                onSelect = { language ->
+                    AppCompatDelegate.setApplicationLocales(
+                        when (language) {
+                            "en" -> LocaleListCompat.forLanguageTags("en")
+                            "fa" -> LocaleListCompat.forLanguageTags("fa")
+                            else -> LocaleListCompat.getEmptyLocaleList()
+                        }
+                    )
+                }
             )
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -343,7 +377,7 @@ fun SettingsScreen(
             PillOptionRow(
                 options = listOf(4, 5, 6),
                 selected = settings.swatchCount,
-                labelProvider = { "$it colors" },
+                labelProvider = { stringResource(R.string.settings_swatch_count_value, it) },
                 tagPrefix = "swatch_count",
                 onSelect = viewModel::setSwatchCount
             )
@@ -459,7 +493,11 @@ fun SettingsScreen(
 
         // Footer
         Text(
-            text = stringResource(R.string.settings_version_footer, BuildConfig.VERSION_NAME),
+            text = stringResource(
+                R.string.settings_version_footer,
+                stringResource(R.string.app_name),
+                BuildConfig.VERSION_NAME
+            ),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

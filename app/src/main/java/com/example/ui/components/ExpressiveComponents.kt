@@ -555,7 +555,7 @@ fun SwatchDetailCard(
             ) {
                 Icon(
                     imageVector = Icons.Default.ContentCopy,
-                    contentDescription = "Copy $formattedValue",
+                    contentDescription = stringResource(R.string.copy_color_cd, formattedValue),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
