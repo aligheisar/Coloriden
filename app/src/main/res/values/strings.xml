@@ -142,4 +142,6 @@
     <string name="settings_myket_details">View app page</string>
     <string name="settings_myket_update">Check for updates</string>
     <string name="settings_myket_unavailable">Couldn’t open Myket or its website.</string>
+    <string name="settings_github">GitHub</string>
+    <string name="settings_github_unavailable">Couldn’t open GitHub.</string>
 </resources>

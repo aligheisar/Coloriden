@@ -26,4 +26,6 @@
     <string name="settings_myket_details">مشاهدهٔ صفحهٔ برنامه</string>
     <string name="settings_myket_update">بررسی به‌روزرسانی</string>
     <string name="settings_myket_unavailable">باز کردن مایکت یا وب‌سایت آن ممکن نبود.</string>
+    <string name="settings_github">گیت‌هاب</string>
+    <string name="settings_github_unavailable">باز کردن گیت‌هاب ممکن نبود.</string>
 </resources>
