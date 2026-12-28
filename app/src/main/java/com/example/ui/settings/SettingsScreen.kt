@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -488,6 +489,20 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(stringResource(R.string.settings_clear_history_cta))
+            }
+        }
+
+        SettingsSectionCard(
+            title = stringResource(R.string.settings_section_myket),
+            icon = Icons.Default.Storefront
+        ) {
+            for (action in MyketAction.entries) {
+                FilledTonalButton(
+                    onClick = { action.open(context) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(action.label))
+                }
             }
         }
 

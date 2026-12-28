@@ -21,6 +21,10 @@ on:
         required: false
         default: false
         type: boolean
+      myket_release_notes:
+        description: "Persian release notes for Myket"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -193,6 +197,7 @@ jobs:
           MYKET_PACKAGE_NAME: com.aligheisar.coloriden
           MYKET_RELEASE_APK: build/outputs/apk/release/app-release.apk
           MYKET_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          MYKET_RELEASE_NOTES: ${{ inputs.myket_release_notes }}
         run: |
           set -euo pipefail
 
@@ -202,12 +207,17 @@ jobs:
           fi
 
           API_BASE="https://developer.myket.ir/api/partners/applications/${MYKET_PACKAGE_NAME}/release-bundle"
+          RELEASE_NOTES="${MYKET_RELEASE_NOTES:-$(git log -1 --format=%s)}"
+          RELEASE_BUNDLE="$(jq -n \
+            --arg title "Color Iden ${MYKET_VERSION_NAME}" \
+            --arg description "$RELEASE_NOTES" \
+            '{title: $title, translationInfos: [{language: "fa", description: $description}]}')"
 
           curl --fail-with-body --silent --show-error \
             -X PUT \
             -H "X-Access-Token: ${MYKET_ACCESS_TOKEN}" \
             -H "Content-Type: application/json" \
-            --data "$(jq -n --arg title "Color Iden ${MYKET_VERSION_NAME}" '{title: $title}')" \
+            --data "$RELEASE_BUNDLE" \
             "$API_BASE"
 
           curl --fail-with-body --silent --show-error \
