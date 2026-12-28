@@ -178,6 +178,7 @@ class PaletteHistoryRepository(
         val width = (sourceWidth * scale).roundToInt().coerceAtLeast(1)
         val height = (sourceHeight * scale).roundToInt().coerceAtLeast(1)
         val palette = region.swatches.map { it.argb }.ifEmpty { listOf(region.dominantArgb) }
+            .map(::liftCloudColor).toIntArray()
         val regionWidth = (region.right - region.left).coerceAtLeast(0.01f)
         val regionHeight = (region.bottom - region.top).coerceAtLeast(0.01f)
         val pixels = IntArray(width * height)
@@ -214,8 +215,8 @@ class PaletteHistoryRepository(
                         smoothValueNoise(regionX, regionY, 6, index * 31 + 11) * 0.28f
                     val palettePosition = cloud * (palette.size - 1)
                     val firstColorIndex = palettePosition.toInt()
-                    val firstColor = liftCloudColor(palette[firstColorIndex])
-                    val secondColor = liftCloudColor(palette[(firstColorIndex + 1).coerceAtMost(palette.lastIndex)])
+                    val firstColor = palette[firstColorIndex]
+                    val secondColor = palette[(firstColorIndex + 1).coerceAtMost(palette.lastIndex)]
                     val fraction = palettePosition - firstColorIndex
                     pixels[y * width + x] = Color.argb(
                         (232f * maskAlpha).roundToInt().coerceIn(1, 232),
@@ -227,23 +228,7 @@ class PaletteHistoryRepository(
             }
         }
 
-        val edgePixels = IntArray(width * height)
-        val edgeRadius = 4
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                var minimum = 1f
-                var maximum = 0f
-                for (sampleY in (y - edgeRadius).coerceAtLeast(0)..(y + edgeRadius).coerceAtMost(height - 1)) {
-                    for (sampleX in (x - edgeRadius).coerceAtLeast(0)..(x + edgeRadius).coerceAtMost(width - 1)) {
-                        val alpha = maskAlphas[sampleY * width + sampleX]
-                        minimum = minOf(minimum, alpha)
-                        maximum = maxOf(maximum, alpha)
-                    }
-                }
-                val edgeAlpha = ((maximum - minimum) * 0.88f * 255f).roundToInt().coerceIn(0, 255)
-                edgePixels[y * width + x] = Color.argb(edgeAlpha, 255, 255, 255)
-            }
-        }
+        val edgePixels = createMaskOutline(maskAlphas, width, height)
 
         val maskFile = File(capturesDir, "${sceneName}_mask_v5_$index.png")
         val inverseMaskFile = File(capturesDir, "${sceneName}_inverse_mask_v5_$index.png")
